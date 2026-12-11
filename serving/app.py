@@ -162,7 +162,8 @@ def create_app(bundle_dir: Path = None, nthread: int = None) -> FastAPI:
                 "feature_names": FEATURE_NAMES, "boosted_rounds": record["boosted_rounds"],
                 "trained_on": record["trained_on"], "mlflow_run_id": record["mlflow_run_id"],
                 "training_git_commit": record["training_git_commit"], "features_file_sha256": record["features_file_sha256"],
-                "dataset_run_id": record["dataset_run_id"], "xgboost_version": record["xgboost_version"],
+                "dataset_run_id": record["dataset_run_id"], "training_rows": record.get("training_rows"),
+                "training_rows_sha256": record.get("training_rows_sha256"), "xgboost_version": record["xgboost_version"],
                 "horizon": "origin block = last of the 8 blocks; issuance time = end of the origin block; "
                            "target block = the 3 hours starting 3 hours after the issuance time"}
 

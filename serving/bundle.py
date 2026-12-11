@@ -55,7 +55,8 @@ def make_bundle(model_dir: Path, bundle_dir: Path, model_version: str, trained_o
               "feature_names": booster.feature_names, "boosted_rounds": booster.num_boosted_rounds(),
               "xgboost_version": xgb.__version__, "mlflow_run_id": meta.get("mlflow_run_id"),
               "training_git_commit": meta.get("git_commit"), "features_file_sha256": meta.get("features_file_sha256"),
-              "dataset_run_id": meta.get("dataset_run_id"), "files": files, "bundle_sha256": bundle_hash(files)}
+              "dataset_run_id": meta.get("dataset_run_id"), "training_rows": meta.get("training_rows"),
+              "training_rows_sha256": meta.get("training_rows_sha256"), "files": files, "bundle_sha256": bundle_hash(files)}
     (bundle_dir / BUNDLE_FILE).write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8", newline="\n")
     return record
 

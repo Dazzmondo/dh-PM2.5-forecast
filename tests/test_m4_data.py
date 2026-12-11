@@ -71,14 +71,31 @@ def make_snapshot(tmp_path):
     return data
 
 
-def test_snapshot_check_passes_then_stops_on_a_changed_or_extra_file(tmp_path, monkeypatch):
+def test_snapshot_check_passes_warns_on_an_extra_file_and_stops_on_a_changed_or_missing_one(tmp_path, monkeypatch, capsys):
     data = make_snapshot(tmp_path)
     monkeypatch.setattr(prep, "SNAPSHOT_DIR", tmp_path)
-    prep.check_snapshot()
+    assert prep.check_snapshot()[1] == []
     (tmp_path / "epa" / "extra.csv").write_bytes(b"z")
-    with pytest.raises(SystemExit):
-        prep.check_snapshot()
+    assert prep.check_snapshot()[1] == ["epa/extra.csv"]            # only a warning
+    assert "WARNING" in capsys.readouterr().out
     (tmp_path / "epa" / "extra.csv").unlink()
     data.write_bytes(b"x,y\n1,3\n")   # same size, different content
     with pytest.raises(SystemExit):
         prep.check_snapshot()
+    data.unlink()                                                    # a listed file that is gone
+    with pytest.raises(SystemExit):
+        prep.check_snapshot()
+
+
+def test_write_manifest_lists_the_files_and_never_overwrites(tmp_path, monkeypatch):
+    (tmp_path / "epa").mkdir()
+    (tmp_path / "epa" / "a.csv").write_bytes(b"x")
+    (tmp_path / "_provenance").mkdir()
+    (tmp_path / "_provenance" / "script.py").write_bytes(b"y")
+    monkeypatch.setattr(prep, "SNAPSHOT_DIR", tmp_path)
+    prep.write_manifest()
+    entries = [json.loads(line) for line in (tmp_path / "manifest.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [e["file"] for e in entries] == ["epa/a.csv"] and entries[0]["sha256"] == hashlib.sha256(b"x").hexdigest()
+    prep.check_snapshot()                                            # the written manifest passes the check
+    with pytest.raises(SystemExit):
+        prep.write_manifest()

@@ -15,6 +15,7 @@ Requires: pip install pandas pyarrow numpy xgboost fastapi httpx
 """
 import json
 import sys
+from datetime import timedelta
 
 import numpy as np
 import xgboost as xgb
@@ -29,6 +30,36 @@ from m3_data import build_features as pipeline_inputs, load_rows   # noqa: E402
 
 TOLERANCE = 0.00001   # ug/m3
 BATCH = 100
+WINDOW = [f"pm25_lag_{k}" for k in range(7, 0, -1)] + ["pm25_current"]   # the 8 blocks t-7 ... t, oldest first
+
+
+def window_values(rows) -> np.ndarray:
+    """The n x 8 block means of the rows, oldest first (the service's request)."""
+    return rows[WINDOW].to_numpy(dtype=float)
+
+
+def offline_forecasts(booster, rows) -> np.ndarray:
+    """The model's forecasts on the PIPELINE's features (pandas) for rows that have the t-7 ... t window columns."""
+    return booster.inplace_predict(pipeline_inputs(rows, "A")[FEATURE_NAMES].to_numpy(dtype=float))
+
+
+def service_forecasts(client, rows) -> np.ndarray:
+    """The forecasts the service returns for the same rows: eight blocks per row, sent in batches of 100 through the app."""
+    window = window_values(rows)
+    origins = [t.to_pydatetime() for t in rows["block_start_utc"]]
+    served = np.empty(len(rows))
+    stations = rows["station_id"].to_numpy()
+    for start in range(0, len(rows), BATCH):
+        items = []
+        for i in range(start, min(start + BATCH, len(rows))):
+            items.append({"station_id": stations[i],
+                          "blocks": [{"block_start_utc": (origins[i] + (j - 7) * timedelta(hours=3)).isoformat(),
+                                      "pm25_mean": float(window[i, j])} for j in range(8)]})
+        r = client.post("/predict/batch", json={"requests": items})
+        if r.status_code != 200:
+            raise SystemExit(f"The service answered {r.status_code}: {r.text[:300]}")
+        served[start:start + len(items)] = [p["forecast_pm25"] for p in r.json()["predictions"]]
+    return served
 
 
 def main():
@@ -36,7 +67,7 @@ def main():
     bundle = REPO_ROOT / (sys.argv[1] if len(sys.argv) > 1 else "bundles/xgboost_v3")
     rows = load_rows(("dev",))                                   # 31,192 rows with the t-7 ... t window columns
     stations = read_stations()
-    window = rows[[f"pm25_lag_{k}" for k in range(7, 0, -1)] + ["pm25_current"]].to_numpy(dtype=float)   # oldest first
+    window = window_values(rows)
     origins = [t.to_pydatetime() for t in rows["block_start_utc"]]
     zones = [stations[s] for s in rows["station_id"]]
 
@@ -46,20 +77,8 @@ def main():
 
     booster = xgb.Booster()
     booster.load_model(str(bundle / "model.json"))
-    offline = booster.inplace_predict(theirs)
-
-    client = TestClient(create_app(bundle))
-    served = np.empty(len(rows))
-    for start in range(0, len(rows), BATCH):
-        items = []
-        for i in range(start, min(start + BATCH, len(rows))):
-            items.append({"station_id": rows.at[i, "station_id"],
-                          "blocks": [{"block_start_utc": (origins[i] + (j - 7) * np.timedelta64(3, "h").item()).isoformat(),
-                                      "pm25_mean": float(window[i, j])} for j in range(8)]})
-        r = client.post("/predict/batch", json={"requests": items})
-        if r.status_code != 200:
-            raise SystemExit(f"The service answered {r.status_code}: {r.text[:300]}")
-        served[start:start + len(items)] = [p["forecast_pm25"] for p in r.json()["predictions"]]
+    offline = offline_forecasts(booster, rows)
+    served = service_forecasts(TestClient(create_app(bundle)), rows)
     diff = np.abs(served - offline)
     passed = bool(diff.max() <= TOLERANCE)
     record = {"passed": passed, "rows": len(rows), "set": "2024 development rows", "tolerance": TOLERANCE,

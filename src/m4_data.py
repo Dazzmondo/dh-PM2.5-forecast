@@ -75,11 +75,16 @@ def comparison_rows_2025(df: pd.DataFrame) -> tuple:
     return df[in_2025 & ~held].reset_index(drop=True), df[in_2025 & held].reset_index(drop=True)
 
 
+WINDOW_COLUMNS = [f"pm25_lag_{k}" for k in range(7, 0, -1)] + ["pm25_current"]   # the 8 blocks t-7 ... t, oldest first
+
+
 def rows_2026() -> pd.DataFrame:
-    """The 2026 promotion-check rows written by m4_prepare_2026.py (development stations only)."""
+    """The 2026 promotion-check rows written by m4_prepare_2026.py (development stations only), with pm25_lag_4 ... 7."""
     if not FEATURES_2026_PATH.exists():
         raise SystemExit(f"{FEATURES_2026_PATH} not found. Run m4_prepare_2026.py first.")
     rows = pd.read_parquet(FEATURES_2026_PATH)
+    if not set(WINDOW_COLUMNS) <= set(rows.columns):
+        raise SystemExit("The 2026 rows lack the window columns: run m4_prepare_2026.py again.")
     if rows["station_id"].isin(HELD_OUT_STATIONS).any():
         raise SystemExit("A held-out station is in the 2026 rows.")
     if rows["block_start_utc"].min() < year_start(2026):

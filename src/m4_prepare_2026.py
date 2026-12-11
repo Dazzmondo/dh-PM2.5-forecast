@@ -1,10 +1,12 @@
 """
 Process the pinned 2026 snapshot into feature rows for the Milestone 4 promotion check.
 
-USAGE:  python src/m4_prepare_2026.py
+USAGE:  python src/m4_prepare_2026.py                    process the snapshot
+        python src/m4_prepare_2026.py --write-manifest   write manifest.jsonl for a snapshot folder that has none (e.g. a fresh download)
 INPUT:  raw_data_m4/snapshot_2026-12-11/        the saved 2026 downloads and their manifest.jsonl (checked first)
         processed_data/canonical_hourly.parquet and three_hour_aggregated.parquet   (M3 files: history)
-OUTPUT: processed_data/m4/features_2026.parquet            2026 feature rows of the 12 development stations (23 M3 columns minus `split`)
+OUTPUT: processed_data/m4/features_2026.parquet            2026 feature rows of the 12 development stations (the 22 M3 feature columns,
+                                                           plus pm25_lag_4 ... pm25_lag_7: the rest of the 8-block window the service needs)
         processed_data/m4/high_value_audit_2026.csv        every value above 500 ug/m3 with the decision
         processed_data/m4/validation_report_2026.csv       per station: rows kept, valid hours, first/last hour, EEA validity counts
         processed_data/m4/run_record_2026.json             hashes, row counts, settings, git commit
@@ -23,6 +25,7 @@ Requires: pip install pandas pyarrow numpy rdata
 """
 import hashlib
 import json
+import sys
 from pathlib import Path
 
 import pandas as pd
@@ -53,16 +56,37 @@ def sha256_of(path: Path) -> str:
     return h.hexdigest()
 
 
-def check_snapshot() -> str:
-    """Stop unless every file in the snapshot matches manifest.jsonl (size and SHA-256) and nothing is extra; return the manifest hash."""
+def snapshot_files() -> set:
+    """The data files of the snapshot folder (relative paths): everything except manifest.jsonl and the _provenance folder."""
+    return {p.relative_to(SNAPSHOT_DIR).as_posix() for p in SNAPSHOT_DIR.rglob("*")
+            if p.is_file() and p.name != "manifest.jsonl" and "_provenance" not in p.relative_to(SNAPSHOT_DIR).parts}
+
+
+def write_manifest() -> None:
+    """Write manifest.jsonl (file, SHA-256, size, last-modified time) for the snapshot folder. Never overwrites an existing manifest."""
+    path = SNAPSHOT_DIR / "manifest.jsonl"
+    if path.exists():
+        raise SystemExit(f"{path} already exists and is not overwritten (it pins the saved snapshot). Move it away first if you mean to replace it.")
+    lines = []
+    for name in sorted(snapshot_files()):
+        f = SNAPSHOT_DIR / name
+        lines.append(json.dumps({"file": name, "sha256": sha256_of(f), "size_bytes": f.stat().st_size,
+                                 "modified_utc": pd.Timestamp(f.stat().st_mtime, unit="s", tz="UTC").strftime("%Y-%m-%dT%H:%M:%S+00:00")}))
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"Wrote {path} for {len(lines)} files.")
+
+
+def check_snapshot() -> tuple:
+    """Stop if a file listed in manifest.jsonl is missing or has changed (size or SHA-256). A file that is on disk but not in the
+    manifest only gives a warning. Returns (SHA-256 of the manifest, the list of extra files)."""
     manifest_path = SNAPSHOT_DIR / "manifest.jsonl"
     if not manifest_path.exists():
         raise SystemExit(f"{manifest_path} not found: the pinned 2026 snapshot is missing.")
     entries = [json.loads(line) for line in manifest_path.read_text(encoding="utf-8").splitlines() if line.strip()]
     listed = {e["file"]: e for e in entries if "file" in e}
-    on_disk = {p.relative_to(SNAPSHOT_DIR).as_posix() for p in SNAPSHOT_DIR.rglob("*")
-               if p.is_file() and p.name != "manifest.jsonl" and "_provenance" not in p.relative_to(SNAPSHOT_DIR).parts}
-    problems = [f"not on disk: {f}" for f in sorted(set(listed) - on_disk)] + [f"not in manifest: {f}" for f in sorted(on_disk - set(listed))]
+    on_disk = snapshot_files()
+    extra = sorted(on_disk - set(listed))
+    problems = [f"not on disk: {f}" for f in sorted(set(listed) - on_disk)]
     for name in sorted(set(listed) & on_disk):
         path = SNAPSHOT_DIR / name
         if path.stat().st_size != listed[name]["size_bytes"] or sha256_of(path) != listed[name]["sha256"]:
@@ -70,7 +94,9 @@ def check_snapshot() -> str:
     if problems:
         raise SystemExit("SNAPSHOT CHECK FAILED:\n  - " + "\n  - ".join(problems))
     print(f"Snapshot check passed: {len(listed)} files match manifest.jsonl.")
-    return sha256_of(manifest_path)
+    if extra:   # only a warning: these files are not pinned by the manifest (the parser reads them like the others)
+        print(f"WARNING: {len(extra)} file(s) in the snapshot folder are not listed in manifest.jsonl: {extra}")
+    return sha256_of(manifest_path), extra
 
 
 def parse_snapshot(stations: pd.DataFrame) -> tuple:
@@ -119,7 +145,7 @@ def parse_snapshot(stations: pd.DataFrame) -> tuple:
 
 def main():
     """Check the snapshot, build the 2026 feature rows, and write the outputs listed in the module docstring."""
-    manifest_sha = check_snapshot()
+    manifest_sha, extra_files = check_snapshot()
     stations = load_station_reference()
     dev_stations = sorted(set(stations["station_id"]) - HELD_OUT_STATIONS)
     hourly, validity = parse_snapshot(stations)
@@ -156,15 +182,20 @@ def main():
                           & m3_blocks["station_id"].isin(dev_stations)]
     grid = fe.ensure_full_grid(pd.concat([m3_blocks, blocks_2026], ignore_index=True))
     feats = fe.add_lag_rolling_and_target(fe.add_temporal_features(grid))
+    window_columns = [f"pm25_lag_{k}" for k in range(4, fe.ROLLING_WINDOW_BLOCKS)]   # t-4 ... t-7, for the service's 8-block request
+    for k in range(4, fe.ROLLING_WINDOW_BLOCKS):
+        feats[f"pm25_lag_{k}"] = feats.groupby("station_id")["pm25_3h_mean"].shift(k)
     required = ["pm25_current", "pm25_lag_1", "pm25_lag_2", "pm25_lag_3", "pm25_rolling_mean", "pm25_rolling_std", "target_pm25"]
     feats = feats.dropna(subset=required)
     # promotion-check rows: origin block in 2026, target block starting before 1 Dec 2026
     feats = feats[(feats["block_start_utc"] >= START) & (feats["target_block_start_utc"] < END)].reset_index(drop=True)
 
     m3_columns = list(pd.read_parquet(fe.OUTPUT_PATH).columns)
-    if set(feats.columns) != set(m3_columns):
-        raise SystemExit(f"The feature columns differ from M3's: {sorted(set(feats.columns) ^ set(m3_columns))}")
-    feats = feats[m3_columns]
+    if set(feats.columns) != set(m3_columns + window_columns):
+        raise SystemExit(f"The feature columns differ from M3's: {sorted(set(feats.columns) ^ set(m3_columns + window_columns))}")
+    if feats[window_columns].isna().any().any():   # a row with a valid 8-block rolling mean has all eight blocks
+        raise SystemExit("STOPPED: a feature row has a missing block inside its 8-block window.")
+    feats = feats[m3_columns + window_columns]
 
     # validation report: what the snapshot gave per station
     valid = new.groupby("station_id")["pm25"].agg(hourly_rows="size", valid_hours="count")
@@ -172,12 +203,18 @@ def main():
     report["valid_share_of_2026_hours_to_last"] = (report["valid_hours"] / (
         (report["last_hour"] - START) / pd.Timedelta(hours=1) + 1)).round(3)
     report["feature_rows"] = feats.groupby("station_id").size().reindex(report.index, fill_value=0)
+    # valid 3-hour blocks over the whole period (the measure used by the trigger and the promotion check)
+    expected_blocks = int((END - START) / pd.Timedelta(hours=3))
+    in_period = blocks_2026[(blocks_2026["block_start_utc"] >= START) & (blocks_2026["block_start_utc"] < END)]
+    report["valid_blocks"] = in_period.groupby("station_id")["pm25_3h_mean"].count().reindex(report.index, fill_value=0)
+    report["expected_blocks"] = expected_blocks
+    report["valid_block_share"] = (report["valid_blocks"] / expected_blocks).round(3)
 
     M4_DIR.mkdir(parents=True, exist_ok=True)
     feats.to_parquet(FEATURES_2026_PATH, index=False)
     report.reset_index().to_csv(REPORT_PATH, index=False)
     record = {"data_status": "provisional (EPA and UK-AIR unvalidated; EEA up-to-date, unverified)",
-              "snapshot": "raw_data_m4/snapshot_2026-12-11", "snapshot_manifest_sha256": manifest_sha,
+              "snapshot": "raw_data_m4/snapshot_2026-12-11", "snapshot_manifest_sha256": manifest_sha, "files_not_in_manifest": extra_files,
               "features_2026_sha256": sha256_of(FEATURES_2026_PATH), "feature_rows": len(feats),
               "rows_by_station": feats.groupby("station_id").size().to_dict(),
               "hourly_rows_used": len(new), "late_2025_rows_not_used": before_2026, "rows_after_30_nov_not_used": after_end,
@@ -190,4 +227,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["--write-manifest"]:
+        write_manifest()
+    else:
+        main()
