@@ -1,0 +1,20 @@
+{
+  "passed": true,
+  "tolerance": 1e-05,
+  "max_abs_prediction_difference": 0.0,
+  "rounds": 3682,
+  "fit_seconds": 42,
+  "dev_mae_refit": 3.1466175977894912,
+  "train": {
+    "rows": 123364,
+    "rows_hash": "946ddb46d587a603579d2744e00ea172fb74b94b5be02b84b399b5cebfbea419"
+  },
+  "dev": {
+    "rows": 31192,
+    "rows_hash": "897479a4f466c51c0d1e7d1a989f162432a41ddfb23228a2ec1ed1647d54b8d6"
+  },
+  "retraining_rows_2018_2024": 154574,
+  "git_commit": "fa6f413f77f3d71f7a2c2310bebe53e805a19931",
+  "xgboost": "3.4.1",
+  "seed": 1
+}
