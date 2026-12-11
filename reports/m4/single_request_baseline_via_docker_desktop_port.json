@@ -1,0 +1,42 @@
+{
+  "model_version": "xgboost-v3",
+  "bundle_sha256": "748e6c5fd9c070d87404b842e4cb9e143d8dcdbc297956cc656baa222525b3e6",
+  "client_platform": "Windows",
+  "note": "one client, sequential requests; client on the Windows host through a port published by Docker Desktop. The service's own X-Process-Time-ms (about 50 ms) is inflated by that network layer: the same requests sent from inside the container took 2.5 ms (p50). Kept as evidence of the artifact; see single_request_baseline.json for the measurement.",
+  "results": [
+    {
+      "kind": "one station (/predict)",
+      "requests": 500,
+      "failures": 0,
+      "client_ms": {
+        "p50": 50.80140009522438,
+        "p95": 56.90217986702919,
+        "p99": 58.02220488898456,
+        "max": 69.11249971017241
+      },
+      "service_ms": {
+        "p50": 46.173,
+        "p95": 49.5187,
+        "p99": 50.80636,
+        "max": 51.489
+      }
+    },
+    {
+      "kind": "17 stations (/predict/batch)",
+      "requests": 500,
+      "failures": 0,
+      "client_ms": {
+        "p50": 59.61390002630651,
+        "p95": 67.68567482940851,
+        "p99": 71.66440899949521,
+        "max": 82.76660041883588
+      },
+      "service_ms": {
+        "p50": 55.2975,
+        "p95": 62.33839999999999,
+        "p99": 65.97595,
+        "max": 79.209
+      }
+    }
+  ]
+}

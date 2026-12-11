@@ -1,0 +1,42 @@
+{
+  "model_version": "xgboost-v3",
+  "bundle_sha256": "748e6c5fd9c070d87404b842e4cb9e143d8dcdbc297956cc656baa222525b3e6",
+  "client_platform": "Linux",
+  "note": "one client container, sequential requests, no concurrency; service in a second container on a Docker bridge network on a laptop (8 logical cores, 1 uvicorn worker, nthread 1)",
+  "results": [
+    {
+      "kind": "one station (/predict)",
+      "requests": 500,
+      "failures": 0,
+      "client_ms": {
+        "p50": 4.009216499980539,
+        "p95": 4.766793999965557,
+        "p99": 5.285419009994711,
+        "max": 6.140602000073159
+      },
+      "service_ms": {
+        "p50": 2.222,
+        "p95": 2.85505,
+        "p99": 3.1607599999999993,
+        "max": 3.883
+      }
+    },
+    {
+      "kind": "17 stations (/predict/batch)",
+      "requests": 500,
+      "failures": 0,
+      "client_ms": {
+        "p50": 10.51252399997793,
+        "p95": 11.750700000072811,
+        "p99": 12.597631050060725,
+        "max": 34.558672000002844
+      },
+      "service_ms": {
+        "p50": 8.375,
+        "p95": 9.456399999999999,
+        "p99": 10.012909999999998,
+        "max": 32.385
+      }
+    }
+  ]
+}

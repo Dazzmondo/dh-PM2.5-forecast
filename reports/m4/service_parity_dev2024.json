@@ -1,0 +1,22 @@
+{
+  "passed": true,
+  "rows": 31192,
+  "set": "2024 development rows",
+  "tolerance": 1e-05,
+  "max_abs_forecast_difference": 0.0,
+  "rows_over_tolerance": 0,
+  "max_abs_feature_difference": {
+    "pm25_current": 0.0,
+    "pm25_lag_1": 0.0,
+    "pm25_lag_2": 0.0,
+    "pm25_lag_3": 0.0,
+    "pm25_rolling_mean": 2.1316282072803006e-14,
+    "pm25_rolling_std": 8.201110995567422e-07,
+    "hour_sin": 0.0,
+    "hour_cos": 0.0,
+    "month_sin": 0.0,
+    "month_cos": 0.0
+  },
+  "bundle": "xgboost_v3",
+  "git_commit": "195bca42ace72096f92f2b5310d2cd0e50b4061d"
+}
