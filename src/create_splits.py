@@ -8,7 +8,7 @@ Two dimensions:
   Time:   train = from the station's availability_start (never before 2018)
           up to end-2023; dev = 2024; test = 2025; 2026 = future_update
           (reserved for the Milestone 4 retraining demo).
-  Place:  stations in HELD_OUT_STATIONS never enter train/dev/test. Their
+  Place:  stations in HELD_OUT_STATIONS never enter train/dev/test/future_update. Their
           2025 rows become held_out_test (unseen-city evaluation); their
           other rows are kept but marked excluded.
 
@@ -21,7 +21,7 @@ Safety checks (the run stops, writing nothing, if one fails):
   - every code in HELD_OUT_STATIONS exists in station_reference.csv (catches typos);
   - every held-out station is in the feature table and has 2025 rows, so the
     unseen-city evaluation cannot silently shrink;
-  - no held-out row ends up in train, dev or test (leakage check).
+  - no held-out row ends up in train, dev, test or future_update (leakage check).
 
 Requires: pip install pandas pyarrow numpy
 """
@@ -65,16 +65,17 @@ def assign_splits(df: pd.DataFrame, train_start_year: pd.Series) -> pd.Series:
     same_period = in_period == target_period  # False only for rows straddling a split boundary
     is_held_out = df["station_id"].isin(HELD_OUT_STATIONS)
 
-    # np.select takes the FIRST condition that is true, so the ORDER below matters.
+    # np.select takes the FIRST condition that is true, so the ORDER below matters. The unseen-city rules come
+    # first, so an unseen city's 2026 rows are "excluded" and can never reach retraining as future_update.
     conditions = [
-        same_period & (in_period == "future"),                  # 2026 rows: kept for the update demo
         same_period & is_held_out & (in_period == "test"),      # an unseen city's 2025 rows: the unseen-city test
         is_held_out,                                            # every other row of an unseen city: unused
+        same_period & (in_period == "future"),                  # 2026 rows of the other stations: the update demo
         same_period & (in_period == "test"),
         same_period & (in_period == "dev"),
         same_period & (in_period == "train"),
     ]
-    choices = ["future_update", "held_out_test", "excluded", "test", "dev", "train"]
+    choices = ["held_out_test", "excluded", "future_update", "test", "dev", "train"]
     # a row matching nothing (before the study, or input and target in different periods) is "excluded"
     return pd.Series(np.select(conditions, choices, default="excluded"), index=df.index)
 
@@ -113,11 +114,12 @@ def main():
         raise SystemExit(f"STOPPED: held-out stations missing from the feature table: {absent}. "
                          f"The unseen-city evaluation needs all of them - check their raw data and earlier steps.")
 
-    # a held-out row in train/dev/test would defeat the unseen-city experiment, so stop if one slipped in
-    leaked = df[df["station_id"].isin(HELD_OUT_STATIONS) & df["split"].isin(["train", "dev", "test"])]
+    # a held-out row in train/dev/test (or in future_update, which is used for retraining) would defeat the
+    # unseen-city experiment, so stop if one slipped in
+    leaked = df[df["station_id"].isin(HELD_OUT_STATIONS) & df["split"].isin(["train", "dev", "test", "future_update"])]
     if not leaked.empty:
-        raise SystemExit(f"LEAKAGE CHECK FAILED: {len(leaked)} held-out rows landed in train/dev/test.")
-    print("Leakage check passed: no held-out station rows in train/dev/test.")
+        raise SystemExit(f"LEAKAGE CHECK FAILED: {len(leaked)} held-out rows landed in train/dev/test/future_update.")
+    print("Leakage check passed: no held-out station rows in train/dev/test/future_update.")
 
     # every unseen city needs 2025 rows, otherwise its part of the evaluation would silently be empty
     held_rows = df[df["split"] == "held_out_test"]["station_id"].value_counts()
