@@ -20,8 +20,11 @@ Match with the M3 dataset record: the M3 manifest entry for `processed/features/
 name of this local file, written by `store_preprocessed_data.py`) lists SHA-256
 b2cd1f6ecfdb5d313688538dc415c3768aa987e0002f2b559b4d05895695ffc4, 9,963,583 bytes, 285,574 rows. The rewritten local
 file has the same SHA-256, the same size (9,963,583 bytes) and the same row count, so it is byte-identical to the
-M3 version of record. (The manifest entry was taken from the record printed when the M3 data was frozen; the bucket
-was not read in this step.)
+M3 version of record. The manifest entry is the last line of
+`manifests/dataset_versions.jsonl` in the frozen M3 copy (`frozen/m3-20261019T213934Z/`, dataset run
+`20261019T213934Z`), read with `gcloud storage cat`. The same entry also lists the SHA-256 of
+`canonical_hourly.parquet` (8b9a0831…, 943,965 rows) and `three_hour_aggregated.parquet` (f3d9209d…, 318,808 rows),
+and both equal the hashes of the local files in the table above.
 
 Split counts after the change: train 123,364; dev 31,192; test 25,944; held_out_test 13,362; excluded 91,712
 (56 rows excluded because input and target fall in different periods). The per-split files in the bucket are written
