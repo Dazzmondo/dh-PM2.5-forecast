@@ -1,0 +1,2 @@
+all,rows,mae_champion,rmse_champion,mae_candidate,rmse_candidate,mae_persistence,rmse_persistence,candidate_vs_champion_pct
+all,13362,3.0685311560461335,5.057029256164005,3.0642888344138104,5.064033600586987,3.4800270169136356,5.738376939924302,-0.13825251941679273

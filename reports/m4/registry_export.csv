@@ -1,0 +1,3 @@
+version,aliases,model_version_label,bundle_sha256,run_id,created_utc,decision,decision_date_utc
+1,previous,xgboost-v3,748e6c5fd9c070d87404b842e4cb9e143d8dcdbc297956cc656baa222525b3e6,091f3136fff8492d8599066c79e42268,2026-12-11T23:26:26Z,promote,2026-12-11T23:40:00Z
+2,champion,xgboost-v4,57899fe652a3858b70b0ce69d1d06ec416b84a264d4c681556cb78f0059c4beb,8f326aff47f2486f8bf05a36e73061aa,2026-12-11T23:27:22Z,promote,2026-12-11T23:40:00Z

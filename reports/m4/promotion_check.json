@@ -1,0 +1,110 @@
+{
+  "rows": 29527,
+  "stations": 12,
+  "interval": {
+    "weeks": 49,
+    "diff_mae": -0.008587683126726642,
+    "lower": -0.01234406442569781,
+    "upper": -0.0050731082926656025
+  },
+  "gate": {
+    "mae": {
+      "champion": 2.841762571219639,
+      "candidate": 2.833174888092912,
+      "persistence": 3.431517565843691
+    },
+    "limit": 0.028417625712196387,
+    "checks": {
+      "non_inferiority": {
+        "passed": true,
+        "detail": "upper end of the 95% interval -0.0051 ug/m3 vs limit 0.0284 (1% of the champion's MAE)"
+      },
+      "beats_persistence": {
+        "passed": true,
+        "detail": "MAE 2.8332 vs persistence 3.4315"
+      },
+      "bundle_hash": {
+        "passed": true,
+        "detail": "bundle files and hash verified; equal to the registry tags"
+      },
+      "finite_forecasts": {
+        "passed": true,
+        "detail": "all forecasts finite (offline and through the service)"
+      },
+      "service_matches_offline": {
+        "passed": true,
+        "detail": "largest difference 0.00e+00 (tolerance 1e-05)"
+      },
+      "latency_under_100ms": {
+        "passed": true,
+        "detail": "p95 {'one station (/predict)': 4.857751050001011, '17 stations (/predict/batch)': 11.492102999994811}, failures 0"
+      }
+    },
+    "failed": [],
+    "not_measured": [],
+    "recommendation": "PROMOTE the candidate"
+  },
+  "skill_vs_persistence": {
+    "champion": 0.17186419224377536,
+    "candidate": 0.17436678270468564
+  },
+  "rmse": {
+    "champion": 5.627932708504421,
+    "candidate": 5.626704961461083,
+    "persistence": 7.13615402827293
+  },
+  "stations_flagged": [],
+  "stations_not_checked_low_coverage": [],
+  "service_parity_max_difference": {
+    "champion": 0.0,
+    "candidate": 0.0
+  },
+  "latency": {
+    "model_version": "xgboost-v4",
+    "bundle_sha256": "57899fe652a3858b70b0ce69d1d06ec416b84a264d4c681556cb78f0059c4beb",
+    "client_platform": "Linux",
+    "note": "one client, sequential requests, no concurrency",
+    "results": [
+      {
+        "kind": "one station (/predict)",
+        "requests": 500,
+        "failures": 0,
+        "client_ms": {
+          "p50": 3.2138705000051004,
+          "p95": 4.857751050001011,
+          "p99": 7.039151010014562,
+          "max": 8.976557000011098
+        },
+        "service_ms": {
+          "p50": 2.207,
+          "p95": 3.60005,
+          "p99": 4.9014299999999995,
+          "max": 7.061
+        }
+      },
+      {
+        "kind": "17 stations (/predict/batch)",
+        "requests": 500,
+        "failures": 0,
+        "client_ms": {
+          "p50": 10.133223500005784,
+          "p95": 11.492102999994811,
+          "p99": 12.241645120021472,
+          "max": 27.080397000020184
+        },
+        "service_ms": {
+          "p50": 8.676,
+          "p95": 9.915449999999998,
+          "p99": 10.71528,
+          "max": 25.916
+        }
+      }
+    ]
+  },
+  "git_commit": "5b1e658f58219c6c5d39ba04820ec7571848d5f0",
+  "registry_versions": {
+    "champion": 1,
+    "candidate": 2
+  },
+  "candidate_bundle_sha256": "57899fe652a3858b70b0ce69d1d06ec416b84a264d4c681556cb78f0059c4beb"
+}

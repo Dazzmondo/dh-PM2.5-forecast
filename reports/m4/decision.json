@@ -1,0 +1,15 @@
+{
+  "decision_date_utc": "2026-12-11T23:40:00Z",
+  "decision": "promote",
+  "recommendation": "PROMOTE the candidate",
+  "follows_recommendation": true,
+  "reason": "Promote, the 2026 results support it",
+  "champion_before": 1,
+  "champion_after": 2,
+  "candidate_version": 2,
+  "candidate_bundle_sha256": "57899fe652a3858b70b0ce69d1d06ec416b84a264d4c681556cb78f0059c4beb",
+  "checks_failed": "",
+  "checks_not_measured": "",
+  "stations_flagged": "",
+  "git_commit": "5b1e658f58219c6c5d39ba04820ec7571848d5f0"
+}

@@ -1,0 +1,25 @@
+experiment: m4_retraining
+feature_set: A
+model: xgboost
+params:
+  colsample_bytree: 0.9194363936480524
+  early_stopping_rounds: 50
+  gamma: 0.39996564220441927
+  learning_rate: 0.007987335716764061
+  max_depth: 6
+  min_child_weight: 14
+  n_estimators: 4000
+  objective: reg:absoluteerror
+  reg_alpha: 18.525547852187653
+  reg_lambda: 0.012898416267104518
+  subsample: 0.7938788343363571
+place: none
+run_name: xgboost_v4_retrain_2018_2024
+scaling: none
+seed: 1
+settings:
+- F
+- D
+target: absolute
+threads: null
+time_features: cyclical

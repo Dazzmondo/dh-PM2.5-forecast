@@ -1,0 +1,119 @@
+{
+  "started_utc": "2026-12-11T23:26:18Z",
+  "finished_utc": "2026-12-11T23:28:08Z",
+  "git_commit": "5b1e658f58219c6c5d39ba04820ec7571848d5f0",
+  "triggered": true,
+  "trigger": {
+    "start": "2024-01-01 00:00:00+00:00",
+    "end": "2025-01-01 00:00:00+00:00",
+    "champion_cutoff": "2024-01-01 00:00:00+00:00",
+    "months_ok": true,
+    "after_cutoff": true,
+    "stations_with_enough_coverage": 12,
+    "coverage_by_station": {
+      "DK0034A": 0.8671,
+      "ES0118A": 0.9665,
+      "ES1525A": 0.9887,
+      "GB0567A": 0.9997,
+      "GR0003A": 0.9525,
+      "GR0039A": 0.9874,
+      "IE0028A": 0.8805,
+      "IE004BP": 0.9536,
+      "IE005AP": 0.9809,
+      "IE005CP": 0.9737,
+      "IE007CP": 0.9252,
+      "IE009GY": 0.8098
+    },
+    "triggered": true
+  },
+  "fingerprints": {
+    "training_2018_2024": {
+      "rows": 154574,
+      "stations": 12,
+      "rows_sha256": "3d55e56f658d38ccfec229c5858ca898939945a9f0c64dceca5da3738389249a"
+    },
+    "training_2018_2023_champion": {
+      "rows": 123364,
+      "stations": 12,
+      "rows_sha256": "946ddb46d587a603579d2744e00ea172fb74b94b5be02b84b399b5cebfbea419"
+    },
+    "comparison_2025_test": {
+      "rows": 25944,
+      "stations": 11,
+      "rows_sha256": "26452017b370b4dbe753510ebebbdb9656f2189d9f9593f7eb40e4d713c7b8c6",
+      "same_size_as_milestone_3 (25,944 rows, 11 stations)": true
+    },
+    "comparison_2025_held_out": {
+      "rows": 13362,
+      "stations": 5,
+      "rows_sha256": "bd5840b798cb76b44d879bf3460f4ba2f38d15534c104f41c0685277166414b0"
+    },
+    "promotion_2026": {
+      "rows": 29527,
+      "stations": 12,
+      "rows_sha256": "cc95122cffa4e93f33aa85a2a1b840b240721743e2a8ca9ebe5adef922ee26bc",
+      "features_2026_sha256": "29610ec23c6c8266e5e7fb65cf69cca65052684ce0c2630f1fde373bf12a1c71"
+    }
+  },
+  "training": {
+    "fit_seconds": 52,
+    "rounds": 3682,
+    "settings_from": "xgboost_v3"
+  },
+  "registry_versions": {
+    "champion": 1,
+    "candidate": 2
+  },
+  "snapshot_run_record": {
+    "data_status": "provisional (EPA and UK-AIR unvalidated; EEA up-to-date, unverified)",
+    "snapshot": "raw_data_m4/snapshot_2026-12-11",
+    "snapshot_manifest_sha256": "67be6c6b44d63fde75412baf3b4ab200646673b6805bf97e36cfab5fc4463458",
+    "files_not_in_manifest": [],
+    "features_2026_sha256": "29610ec23c6c8266e5e7fb65cf69cca65052684ce0c2630f1fde373bf12a1c71",
+    "feature_rows": 29527,
+    "rows_by_station": {
+      "DK0034A": 2538,
+      "ES0118A": 2227,
+      "ES1525A": 1952,
+      "GB0567A": 2615,
+      "GR0003A": 2543,
+      "GR0039A": 2433,
+      "IE0028A": 2386,
+      "IE004BP": 2524,
+      "IE005AP": 2505,
+      "IE005CP": 2637,
+      "IE007CP": 2637,
+      "IE009GY": 2530
+    },
+    "hourly_rows_used": 92790,
+    "late_2025_rows_not_used": 5,
+    "rows_after_30_nov_not_used": 1254,
+    "eea_validity_counts_by_file": {
+      "SPO-GR0003A_06001_100.parquet": {
+        "-1": 93,
+        "1": 8108
+      },
+      "SPO-GR0039A_06001_101.parquet": {
+        "-1": 116,
+        "1": 7707
+      },
+      "SPO-DK0034A_06001_104.parquet": {
+        "-1": 31,
+        "1": 7706
+      },
+      "SP_28079038_9_47.parquet": {
+        "-1": 433,
+        "1": 7047
+      },
+      "SP_28079008_9_47.parquet": {
+        "-1": 124,
+        "1": 7428
+      }
+    },
+    "window": "origin block 2026-01-01 .. target block start before 2026-12-01",
+    "pipeline_version": "v2",
+    "git_commit": "5b1e658f58219c6c5d39ba04820ec7571848d5f0"
+  },
+  "candidate_bundle_sha256": "57899fe652a3858b70b0ce69d1d06ec416b84a264d4c681556cb78f0059c4beb",
+  "champion_bundle_sha256": "748e6c5fd9c070d87404b842e4cb9e143d8dcdbc297956cc656baa222525b3e6"
+}

@@ -1,0 +1,46 @@
+{
+  "rows_test": 25944,
+  "rows_held_out": 13362,
+  "same_size_as_milestone_3 (25,944 rows, 11 stations)": true,
+  "test": {
+    "rows": 25944,
+    "mae_champion": 3.0380785861547683,
+    "rmse_champion": 5.462421049854244,
+    "mae_candidate": 3.027035249010537,
+    "rmse_candidate": 5.452769174881082,
+    "mae_persistence": 3.698644933960325,
+    "rmse_persistence": 6.850185495831485,
+    "candidate_vs_champion_pct": -0.36349741558885373
+  },
+  "test_interval_candidate_minus_champion": {
+    "weeks": 53,
+    "diff_mae": -0.011043337144231113,
+    "lower": -0.015035802288615618,
+    "upper": -0.00705747439803822
+  },
+  "service_parity_max_difference": {
+    "champion": 0.0,
+    "candidate": 0.0
+  },
+  "held_out": {
+    "rows": 13362,
+    "mae_champion": 3.0685311560461335,
+    "rmse_champion": 5.057029256164005,
+    "mae_candidate": 3.0642888344138104,
+    "rmse_candidate": 5.064033600586987,
+    "mae_persistence": 3.4800270169136356,
+    "rmse_persistence": 5.738376939924302,
+    "candidate_vs_champion_pct": -0.13825251941679273
+  },
+  "held_out_interval_candidate_minus_champion": {
+    "weeks": 53,
+    "diff_mae": -0.004242321632323076,
+    "lower": -0.011392686221441866,
+    "upper": 0.0034464484584883284
+  },
+  "champion_mae_vs_milestone_3": {
+    "recomputed": 3.0380785861547683,
+    "milestone_3": 3.038,
+    "agrees_to_0.0005": true
+  }
+}
