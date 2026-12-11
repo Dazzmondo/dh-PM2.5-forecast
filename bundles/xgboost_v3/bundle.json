@@ -1,0 +1,29 @@
+{
+  "bundle_format": 1,
+  "model_version": "xgboost-v3",
+  "trained_on": "2018-2023 (Irish stations from 2022), 12 development stations, 123,364 rows",
+  "feature_names": [
+    "pm25_current",
+    "pm25_lag_1",
+    "pm25_lag_2",
+    "pm25_lag_3",
+    "pm25_rolling_mean",
+    "pm25_rolling_std",
+    "hour_sin",
+    "hour_cos",
+    "month_sin",
+    "month_cos"
+  ],
+  "boosted_rounds": 3682,
+  "xgboost_version": "3.4.1",
+  "mlflow_run_id": "92f101e7bb67465cbfd00d16bfaa31be",
+  "training_git_commit": "0fbdf710f7daaeb063f9890afc1706e700b1819f-dirty",
+  "features_file_sha256": "b2cd1f6ecfdb5d313688538dc415c3768aa987e0002f2b559b4d05895695ffc4",
+  "dataset_run_id": "20261019T213934Z",
+  "files": {
+    "model.json": "d9b4620d37a3230e9cb09625007173dcb5097a6716c2b1a6c65f696a5be2f66f",
+    "config.yaml": "57e18b2041e306f8c4ee35693b8cfa948865744f88c2e9db6ac6827cfb5d1269",
+    "metrics.json": "e13895a5d27fb7412a306dfdb7d35ac5dc2e2ec3011da59526619e0afb983bf4"
+  },
+  "bundle_sha256": "748e6c5fd9c070d87404b842e4cb9e143d8dcdbc297956cc656baa222525b3e6"
+}

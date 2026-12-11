@@ -1,0 +1,38 @@
+# Image for the Milestone 4 forecast service: the service code, the station table and the CPU-only XGBoost, nothing else.
+# The model is NOT in the image: a bundle folder (bundles/<name>/) is mounted read-only at /bundle, so one image serves any model
+# version, and the service checks the bundle's SHA-256 values before it starts (a wrong or missing bundle stops the container).
+#
+#   Build:  docker build -f Dockerfile.serving -t pm25-service --build-arg GIT_COMMIT=$(git rev-parse HEAD) .
+#   Run:    docker run --rm -p 8000:8000 -v "$PWD/bundles/xgboost_v3:/bundle:ro" pm25-service
+#           WORKERS=2 sets the number of uvicorn worker processes; XGB_NTHREAD (default 1) the threads each XGBoost prediction uses.
+#
+# Versions: python 3.14.2 and xgboost-cpu 3.4.1 (the same XGBoost version as requirements.txt, so forecasts match the training machine
+# exactly); the other pins come from requirements.txt, used as a constraints file so that only the packages named here are installed.
+ARG PYTHON_VERSION=3.14.2
+FROM python:${PYTHON_VERSION}-slim
+
+ARG GIT_COMMIT=unknown
+ENV GIT_COMMIT=${GIT_COMMIT} \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    BUNDLE_DIR=/bundle \
+    WORKERS=1 \
+    XGB_NTHREAD=1
+
+WORKDIR /app
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir -c requirements.txt \
+        numpy tzdata fastapi "uvicorn[standard]==0.54.0" xgboost-cpu==3.4.1 \
+    && pip freeze > /app/pip_freeze.txt
+
+COPY serving/ serving/
+COPY metadata/station_reference.csv metadata/station_reference.csv
+
+# not root: the service only reads the mounted bundle
+RUN useradd --system --no-create-home service
+USER service
+
+EXPOSE 8000
+# verify the bundle first, so a bad bundle stops the container instead of restarting workers; then start the workers
+CMD ["sh", "-c", "python -m serving.bundle verify \"$BUNDLE_DIR\" && exec uvicorn serving.app:create_app --factory --host 0.0.0.0 --port 8000 --workers \"$WORKERS\""]

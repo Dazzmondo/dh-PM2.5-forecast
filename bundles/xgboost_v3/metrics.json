@@ -1,0 +1,19 @@
+{
+  "F_mean_mae_seen": 3.3393407254948815,
+  "F_mean_rmse_seen": 6.070050054505523,
+  "F_mean_skill_seen": 0.1916441361450106,
+  "F_mean_persistence_mae_seen": 4.130885933481099,
+  "D_mae": 3.1466175977894912,
+  "D_rmse": 6.2629082212063,
+  "D_skill": 0.1866662505709863,
+  "D_persistence_mae": 3.8687901491835515,
+  "D_mae_without_cork": 3.1888152342763285,
+  "D_persistence_mae_without_cork": 3.912955232422331,
+  "D_stations_beaten": 12.0,
+  "D_stations_scored": 12.0,
+  "D_n": 31192.0,
+  "time_load_seconds": 0.6435034000314772,
+  "time_fit_seconds": 338.9887791001238,
+  "time_predict_seconds": 2.4242288997629657,
+  "inference_ms_per_1000_rows": 22.86835804621317
+}

@@ -1,5 +1,7 @@
-"""Make the pipeline modules in src/ importable from the tests. All test data is made up."""
+"""Make the pipeline modules (src/) and the service package (serving/) importable from the tests. All test data is made up."""
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT))

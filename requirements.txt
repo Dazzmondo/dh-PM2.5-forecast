@@ -28,9 +28,12 @@ google-cloud-storage==3.16.0
 requests==2.34.2
 rdata==1.1.0           # reads the UK-AIR .RData files (R data files)
 
-# M4 serving (not needed until the API/deployment stage)
-# fastapi>=0.110
-# uvicorn>=0.29
+# M4 serving and load testing
+fastapi==0.162.5       # the forecast service (serving/)
+uvicorn==0.54.0        # the serving image installs uvicorn[standard]==0.54.0 (extras cannot be listed in a constraints file)
+httpx==0.29.0          # used by FastAPI's TestClient in the tests
+locust==2.48.0         # load generator (loadtest/)
+pytest==9.2.0          # tests/
 
 # Linting (the project standard is `python -m pyflakes src/*.py` with no findings)
 pyflakes==4.0.2
