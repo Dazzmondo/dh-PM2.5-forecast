@@ -30,3 +30,4 @@ metadata/source_metadata/
 mlruns/
 models/
 reports/m3/profiling/*/trace.json
+raw_data_m4/

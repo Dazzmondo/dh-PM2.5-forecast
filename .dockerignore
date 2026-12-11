@@ -10,6 +10,7 @@ venv
 
 # data, run records and models are mounted at run time, never baked into the image
 raw_data
+raw_data_m4
 processed_data
 mlruns
 models
@@ -22,8 +23,7 @@ service-account*.json
 *credentials*.json
 *-key.json
 
-# private working files and documentation
-CLAUDE.md
+# documentation
 docs
 
 # git-ignored local download of EEA metadata tables (not needed to run the experiments)
