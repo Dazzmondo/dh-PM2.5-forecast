@@ -1,0 +1,24 @@
+{
+  "resolved": {
+    "alias": "champion",
+    "registry_version": 2,
+    "model_version_label": "xgboost-v4",
+    "bundle_sha256": "57899fe652a3858b70b0ce69d1d06ec416b84a264d4c681556cb78f0059c4beb",
+    "bundle_folder": "bundles/xgboost_v4"
+  },
+  "deployed": {
+    "deployed_utc": "2026-12-12T00:35:45Z",
+    "container": "pm25-service",
+    "image": "pm25-service",
+    "image_id": "sha256:e9dd6c90c3b3e09b495b06a661daff15ff72bcc5635890536cc546dcfeb82142",
+    "workers": 1,
+    "xgb_nthread": 1,
+    "port": 8000,
+    "published_on": "loopback only",
+    "bundle_folder": "bundles/xgboost_v4",
+    "model_version": "xgboost-v4",
+    "bundle_sha256": "57899fe652a3858b70b0ce69d1d06ec416b84a264d4c681556cb78f0059c4beb",
+    "seconds_to_ready": 4.74,
+    "git_commit": "56a57114eaf417d98e39b1d03cbac20c3ac0cc3d"
+  }
+}

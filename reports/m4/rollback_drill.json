@@ -1,0 +1,32 @@
+{
+  "drill_utc": "2026-12-12T00:35:45Z",
+  "note": "a drill: the champion alias was moved to the previous version and back; the real decision is unchanged",
+  "aliases_before_and_after": {
+    "champion": 2,
+    "previous": 1
+  },
+  "steps": [
+    {
+      "step": "start",
+      "champion": 2,
+      "model": "xgboost-v4"
+    },
+    {
+      "step": "rolled back",
+      "champion": 1,
+      "model": "xgboost-v3",
+      "seconds": 5.82
+    },
+    {
+      "step": "restored",
+      "champion": 2,
+      "model": "xgboost-v4",
+      "seconds": 5.89
+    }
+  ],
+  "rollback_seconds": 5.82,
+  "restore_seconds": 5.89,
+  "workers": 1,
+  "xgb_nthread": 1,
+  "git_commit": "56a57114eaf417d98e39b1d03cbac20c3ac0cc3d"
+}
