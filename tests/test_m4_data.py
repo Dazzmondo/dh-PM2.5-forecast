@@ -3,12 +3,14 @@ Made-up rows; real station reference."""
 import hashlib
 import inspect
 import json
-from datetime import date
+from datetime import date, datetime, timezone
+from pathlib import Path
 
 import pandas as pd
 import pytest
 import requests
 
+import check_promotion_by_data_status as by_status
 import check_snapshot_2026 as chk
 import download_eea
 import download_epa
@@ -16,6 +18,7 @@ import download_source_metadata
 import download_ukair
 import m4_data
 import m4_prepare_2026 as prep
+import store_m4_data as store
 from config import RAW_DIR, refuse_new_data_in_raw_data
 
 HELD = "FR04002"
@@ -216,3 +219,212 @@ def test_eea_dataset_out_and_held_out_options(monkeypatch, tmp_path):
         download_eea.main(["--dataset", "up-to-date", "--exclude-held-out", "--out", str(tmp_path)])
     assert asked == [1]
     assert saved == [tmp_path / "eea" / "copenhagen" / "SPO-DK0034A_06001_104.parquet"]   # the Paris file is held out
+
+
+# ---------------------------------------------------------------- storing the 2026 data (store_m4_data.py), with an in-memory bucket
+
+class FakeBlob:
+    """One object of the FakeBucket. Like a real blob it keeps the generation it had when it was fetched, and a write with
+    if_generation_match fails if the object has changed since (0 = only if it does not exist)."""
+
+    def __init__(self, bucket, name):
+        self.bucket, self.name = bucket, name
+        self.generation = bucket.generations.get(name)
+
+    def exists(self):
+        return self.name in self.bucket.objects
+
+    @property
+    def time_created(self):
+        return self.bucket.created[self.name]
+
+    def download_as_bytes(self):
+        return self.bucket.objects[self.name]
+
+    def download_as_text(self):
+        return self.bucket.objects[self.name].decode("utf-8")
+
+    def upload_from_string(self, data, if_generation_match=None):
+        if if_generation_match is not None and if_generation_match != self.bucket.generations.get(self.name, 0):
+            raise RuntimeError("precondition failed")
+        self.bucket.put(self.name, data.encode("utf-8") if isinstance(data, str) else data)
+
+    def upload_from_filename(self, path):
+        self.bucket.put(self.name, Path(path).read_bytes())
+
+
+class FakeBucket:
+    """The few bucket calls the script uses, on a dict."""
+    name = "test-bucket"
+
+    def __init__(self):
+        self.objects, self.generations, self.created = {}, {}, {}
+
+    def put(self, name, data):
+        self.objects[name] = data
+        self.generations[name] = self.generations.get(name, 0) + 1
+        self.created[name] = datetime(2026, 12, 11, 17, 0, self.generations[name] % 60, tzinfo=timezone.utc)
+
+    def blob(self, name):
+        return FakeBlob(self, name)
+
+    def get_blob(self, name):
+        return FakeBlob(self, name) if name in self.objects else None
+
+    def list_blobs(self, prefix="", max_results=None):
+        return [FakeBlob(self, n) for n in sorted(self.objects) if n.startswith(prefix)][:max_results]
+
+
+M3_LINE = json.dumps({"dataset_run_id": "20261019T213934Z", "outputs": []}) + "\n"
+
+
+@pytest.fixture
+def stored_setup(tmp_path, monkeypatch):
+    """A made-up snapshot (two files), four made-up processed files, and a FakeBucket that already holds the snapshot and the M3 line."""
+    snap = tmp_path / "snap"
+    (snap / "epa").mkdir(parents=True)
+    (snap / "eea").mkdir()
+    (snap / "epa" / "a.csv").write_bytes(b"a,b\n1,2\n")
+    (snap / "eea" / "b.parquet").write_bytes(b"parquet-bytes")
+    out = tmp_path / "m4"
+    out.mkdir()
+    pd.DataFrame({"station_id": ["GB0567A"] * 3}).to_parquet(out / "features_2026.parquet", index=False)
+    (out / "validation_report_2026.csv").write_text("station_id\nGB0567A\n", encoding="utf-8")
+    (out / "high_value_audit_2026.csv").write_text("station_id\n", encoding="utf-8")
+    (out / "run_record_2026.json").write_text("{}", encoding="utf-8")
+    (out / "snapshot_2026_quality.csv").write_text("station_id\nGB0567A\nIE0028A\n", encoding="utf-8")
+    (out / "snapshot_2026_gaps.csv").write_text("station_id\n", encoding="utf-8")
+    monkeypatch.setattr(prep, "SNAPSHOT_DIR", snap)
+    monkeypatch.setattr(store, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(store, "SNAPSHOT_PREFIX", "m4/snap/")
+    monkeypatch.setattr(store, "FEATURES_2026_PATH", out / "features_2026.parquet")
+    monkeypatch.setattr(store, "OUTPUT_FILES", tuple(out / n for n in (
+        "features_2026.parquet", "validation_report_2026.csv", "high_value_audit_2026.csv", "run_record_2026.json",
+        "snapshot_2026_quality.csv", "snapshot_2026_gaps.csv")))
+    bucket = FakeBucket()
+    for name in ("epa/a.csv", "eea/b.parquet"):
+        bucket.put("m4/snap/" + name, (snap / name).read_bytes())
+    bucket.put("manifests/dataset_versions.jsonl", M3_LINE.encode("utf-8"))
+    record = {"data_status": "provisional", "snapshot": "raw_data_m4/snap", "window": "w", "snapshot_manifest_sha256": "abc"}
+    return bucket, record, ["eea/b.parquet", "epa/a.csv"]
+
+
+def test_store_uploads_the_files_then_writes_both_manifests(stored_setup):
+    bucket, record, files = stored_setup
+    store.store(bucket, record, files)
+    assert sorted(n for n in bucket.objects if n.startswith("m4/processed/2026/")) == [
+        "m4/processed/2026/features_2026.parquet", "m4/processed/2026/high_value_audit_2026.csv",
+        "m4/processed/2026/run_record_2026.json", "m4/processed/2026/snapshot_2026_gaps.csv",
+        "m4/processed/2026/snapshot_2026_quality.csv", "m4/processed/2026/validation_report_2026.csv"]
+    raw_text = bucket.objects["manifests/raw_files_2026.jsonl"].decode("utf-8")
+    raw = [json.loads(line) for line in raw_text.splitlines()]
+    assert [r["local_path"] for r in raw] == ["snap/eea/b.parquet", "snap/epa/a.csv"] and [r["source"] for r in raw] == ["eea", "epa"]
+    assert raw[0]["gcs_path"] == "gs://test-bucket/m4/snap/eea/b.parquet"
+    assert raw[0]["checksum_sha256"] == hashlib.sha256(b"parquet-bytes").hexdigest()
+    assert raw[0]["upload_timestamp_utc"] == bucket.created["m4/snap/eea/b.parquet"].isoformat()   # the object's own upload time
+    assert set(raw[0]) == {"local_path", "gcs_path", "checksum_sha256", "size_bytes", "file_modified_utc", "upload_timestamp_utc",
+                           "pipeline_version", "git_commit", "source"}
+    lines = bucket.objects["manifests/dataset_versions.jsonl"].decode("utf-8").splitlines(keepends=True)
+    assert lines[0] == M3_LINE and len(lines) == 2                                  # the M3 line is untouched, one line is added
+    entry = json.loads(lines[1])
+    assert entry["raw_data_version"] == hashlib.sha256(raw_text.encode("utf-8")).hexdigest()
+    assert entry["dataset_kind"] == "m4_promotion_check_2026" and entry["row_counts"] == {"promotion_check_2026": 3}
+    assert [o["rows"] for o in entry["outputs"]] == [3, 1, 0, None, 2, 0]
+
+
+def test_store_writes_nothing_when_something_already_exists_or_the_snapshot_differs(stored_setup):
+    bucket, record, files = stored_setup
+    before = dict(bucket.objects)
+    bucket.put("m4/processed/2026/features_2026.parquet", b"older")                  # something under the 2026 folder
+    snapshot_of_bucket = dict(bucket.objects)
+    with pytest.raises(SystemExit):
+        store.store(bucket, record, files)
+    assert bucket.objects == snapshot_of_bucket
+    del bucket.objects["m4/processed/2026/features_2026.parquet"]
+    bucket.put("manifests/raw_files_2026.jsonl", b"older")                           # the new raw manifest already exists
+    snapshot_of_bucket = dict(bucket.objects)
+    with pytest.raises(SystemExit):
+        store.store(bucket, record, files)
+    assert bucket.objects == snapshot_of_bucket
+    del bucket.objects["manifests/raw_files_2026.jsonl"]
+    bucket.put("m4/snap/epa/a.csv", b"changed in the bucket")                        # a snapshot object that differs from the local file
+    with pytest.raises(SystemExit):
+        store.store(bucket, record, files)
+    assert {k: v for k, v in bucket.objects.items() if k.startswith(("m4/processed", "manifests/raw"))} == {}
+    assert bucket.objects["manifests/dataset_versions.jsonl"] == before["manifests/dataset_versions.jsonl"]
+    del bucket.objects["m4/snap/epa/a.csv"]                                          # and one that is missing
+    with pytest.raises(SystemExit):
+        store.store(bucket, record, files)
+
+
+def test_the_dataset_record_is_not_appended_if_the_manifest_changed_meanwhile(stored_setup, monkeypatch):
+    bucket, record, files = stored_setup
+    real = store.check_snapshot_objects
+
+    def check_then_someone_else_appends(b, f):
+        found = real(b, f)
+        b.put("manifests/dataset_versions.jsonl", b.objects["manifests/dataset_versions.jsonl"] + b"{}\n")
+        return found
+    monkeypatch.setattr(store, "check_snapshot_objects", check_then_someone_else_appends)
+    with pytest.raises(RuntimeError):
+        store.store(bucket, record, files)
+    assert bucket.objects["manifests/dataset_versions.jsonl"] == M3_LINE.encode("utf-8") + b"{}\n"   # the other change is kept
+
+
+def test_consistency_warnings_name_each_mismatch():
+    good = {"features_2026_sha256": "f", "feature_rows": 3, "snapshot_manifest_sha256": "m"}
+    assert store.consistency_warnings(good, "f", 3, "m") == []
+    assert len(store.consistency_warnings(good, "x", 4, "y")) == 3
+
+
+# ---------------------------------------------------------------- store_models.py: the experiment name falls back to config.yaml
+
+def stored_model_line(tmp_path, monkeypatch, metadata, config_text):
+    """Run store_models.main on a made-up model folder against a FakeBucket; returns the line appended to model_versions.jsonl."""
+    import store_models
+    folder = tmp_path / "xgboost" / "v9"
+    folder.mkdir(parents=True)
+    (folder / "model.json").write_text("{}", encoding="utf-8")
+    (folder / "config.yaml").write_text(config_text, encoding="utf-8")
+    (folder / "metrics.json").write_text(json.dumps({"D_mae": 3.1, "rounds": 3682}), encoding="utf-8")
+    (folder / "metadata.json").write_text(json.dumps(metadata), encoding="utf-8")
+    bucket = FakeBucket()
+    bucket.put("manifests/dataset_versions.jsonl", (json.dumps({"dataset_run_id": "D1", "outputs": []}) + "\n").encode("utf-8"))
+    client = type("Client", (), {"bucket": lambda self, name: bucket})
+    monkeypatch.setattr(store_models.storage, "Client", lambda project=None: client())
+    monkeypatch.setattr(store_models, "PROJECT_ID", "p")
+    monkeypatch.setattr(store_models, "BUCKET_NAME", "test-bucket")
+    monkeypatch.setattr("sys.argv", ["store_models.py", "--model-dir", str(folder), "--dataset-run-id", "D1"])
+    store_models.main()
+    return json.loads(bucket.objects["manifests/model_versions.jsonl"].decode("utf-8").splitlines()[-1])
+
+
+def test_model_record_takes_the_experiment_from_config_when_metadata_has_none(tmp_path, monkeypatch):
+    config = "experiment: m4_retraining\nmodel: xgboost\nseed: 1\n"
+    line = stored_model_line(tmp_path, monkeypatch, {"mlflow_run_id": "r1", "git_commit": "c"}, config)
+    assert line["experiment"] == "m4_retraining" and line["model_id"] == "xgboost/v9"
+
+
+def test_model_record_keeps_the_experiment_named_in_metadata(tmp_path, monkeypatch):
+    line = stored_model_line(tmp_path, monkeypatch, {"mlflow_run_id": "r1", "experiment": "m3_candidates"},
+                             "experiment: something_else\nmodel: xgboost\n")
+    assert line["experiment"] == "m3_candidates"
+
+
+# ---------------------------------------------------------------- the promotion result by data status
+
+def test_data_status_uses_the_eea_flag_or_the_source():
+    assert by_status.data_status("eea", "3=7480") == "EEA not verified (3)"
+    assert by_status.data_status("eea", "1=8201") == "EEA verified (1)"
+    assert by_status.data_status("epa", "") == "EPA unvalidated" and by_status.data_status("uk_air", "") == "UK-AIR, no flag"
+    with pytest.raises(SystemExit):
+        by_status.data_status("eea", "1=10; 3=5")      # a file with two flags is not a single status
+    with pytest.raises(SystemExit):
+        by_status.data_status("eea", "9=5")
+
+
+def test_pool_weights_stations_by_rows_like_the_mae_over_all_rows():
+    group = pd.DataFrame({"rows": [100, 300], "mae_champion": [2.0, 4.0], "mae_candidate": [1.0, 4.0], "mae_persistence": [3.0, 5.0]})
+    out = by_status.pool(group)
+    assert out["mae_v3"] == pytest.approx(3.5) and out["mae_v4"] == pytest.approx(3.25)      # (100*2 + 300*4) / 400 and (100*1 + 300*4) / 400
+    assert out["v4_minus_v3"] == pytest.approx(-0.25) and out["stations_v4_better"] == 1 and out["rows"] == 400

@@ -363,3 +363,198 @@ certain. Then check Billing → Reports the next day for the actual charge (filt
 - [Install GPU drivers (Compute Engine)](https://docs.cloud.google.com/compute/docs/gpus/install-drivers-gpu)
 - [Create an N1 VM that has attached GPUs](https://docs.cloud.google.com/compute/docs/gpus/create-gpu-vm-general-purpose)
 - [Installing the NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)
+
+---
+
+# Milestone 4: the 2026 data and the retrained model in the bucket
+
+This part covers storage only: getting or rebuilding the 2026 snapshot, storing the 2026 data and the retrained model (`xgboost/v4`) in the
+bucket, checking what was written, and recovering if a run stops half-way. The service, the load test and the deployment have their own parts.
+The placeholders are the ones in step 0 (`<PROJECT_ID>`, `<BUCKET>`), plus `<M3_RUN_ID>` = `20261019T213934Z`, the dataset run that the retrained
+model's features come from. Nothing here contains a credential, a project ID or a bucket name.
+
+## M4-1. Get or rebuild the 2026 snapshot
+
+The 2026 snapshot (`raw_data_m4/snapshot_2026-12-11/`: 18 data files, `manifest.jsonl` and the three scripts that made it in `_provenance/`) holds
+provisional data: EPA values are unvalidated, UK-AIR carries no validation flag, and the EEA files come from the up-to-date feed (Verification flags 1, 2 and 3
+depending on the station). The live sources keep changing, so a new download is not byte-identical to the saved one.
+
+**Route A: the exact files (the evidence).** Copy the snapshot from the bucket; `m4_prepare_2026.py` checks every file against `manifest.jsonl` before it
+reads anything and stops if one differs.
+
+```bash
+mkdir -p raw_data_m4
+gcloud storage cp -r "gs://<BUCKET>/m4/snapshot_2026-12-11" raw_data_m4/
+```
+
+**Route B: rebuild from the sources.** The download scripts take options for this; without options they download the 2018-2025 dataset into `raw_data/` as
+before, and they refuse to write 2026 data or the EEA up-to-date feed under `raw_data/` (that folder is mirrored into the bucket as the 2018-2025 raw data).
+
+```bash
+python src/download_ukair.py --years 2026 --exclude-held-out --out raw_data_m4/snapshot_2026-12-11
+python src/download_epa.py --start 2026-01-01 --end 2026-11-30 --exclude-held-out --out raw_data_m4/snapshot_2026-12-11
+python src/download_eea.py --dataset up-to-date --exclude-held-out --out raw_data_m4/snapshot_2026-12-11
+python src/m4_prepare_2026.py --write-manifest
+```
+
+The last command writes `manifest.jsonl` for a folder that has none (it never overwrites one). Hashes and row counts from a rebuild are the rebuild's own and
+differ from the stored record.
+
+**From the snapshot to the 2026 feature rows and the quality tables** (local, no cloud):
+
+```bash
+python src/m4_prepare_2026.py
+python src/check_snapshot_2026.py
+```
+
+`m4_prepare_2026.py` writes `processed_data/m4/` (the 29,527 feature rows, the validation report, the high-value audit and the run record).
+`check_snapshot_2026.py` writes `reports/m4/snapshot_2026_quality.csv` (12 rows) and `snapshot_2026_gaps.csv` (27 rows).
+
+## M4-2. Before the two bucket runs
+
+1. **Tests and commit.** `python -m pytest tests -q`, then commit and push, so the records carry a clean commit (a `-dirty` suffix is allowed but says the
+   working tree differed).
+2. **Settings.** In the terminal that runs the stores:
+
+   ```bash
+   export GCP_PROJECT_ID="<PROJECT_ID>" ; export GCS_BUCKET_NAME="<BUCKET>"
+   gcloud auth application-default login
+   ```
+
+   PowerShell: `$env:GCP_PROJECT_ID="<PROJECT_ID>"; $env:GCS_BUCKET_NAME="<BUCKET>"`.
+3. **The v4 model folder.** `models/xgboost/v4/` is an exact copy of `processed_data/m4/candidate_v4/` (`model.json`, `config.yaml`, `metrics.json`,
+   `metadata.json`); `models/` is not in git. Its `model.json` equals the one in `bundles/xgboost_v4/` (SHA-256 `8893efd1…c13cd3`).
+4. **Dry runs.** They check the local files and print the plan; they contact nothing.
+
+   ```bash
+   python src/store_m4_data.py --dry-run
+   python src/store_models.py --model-dir models/xgboost/v4 --dataset-run-id <M3_RUN_ID> --dry-run
+   ```
+
+   `store_m4_data.py` plans six uploads (the SHA-256 prefix must match):
+
+   | File | Rows | Bytes | SHA-256 starts |
+   |---|---|---|---|
+   | `features_2026.parquet` | 29,527 | 1,356,982 | `29610ec23c6c` |
+   | `validation_report_2026.csv` | 12 | 1,325 | `fe0907beef2e` |
+   | `high_value_audit_2026.csv` | 2 | 190 | `8e2f9dcf018f` |
+   | `run_record_2026.json` | | 1,404 | `288f9407cd72` |
+   | `snapshot_2026_quality.csv` | 12 | 1,733 | `937b4e2e4395` |
+   | `snapshot_2026_gaps.csv` | 27 | 2,172 | `1e3488083036` |
+
+   `store_models.py` plans four files (`config.yaml`, `metadata.json`, `metrics.json`, `model.json` of 22,679,302 bytes) and one manifest line.
+5. **Read-only check of the bucket** (nothing may exist yet at the targets; save the two manifests so the runs can be compared afterwards):
+
+   ```bash
+   gcloud storage ls "gs://<BUCKET>/m4/processed/2026/"
+   gcloud storage ls "gs://<BUCKET>/manifests/raw_files_2026.jsonl"
+   gcloud storage ls "gs://<BUCKET>/models/xgboost/v4/"
+   ```
+
+   Each of these three must answer "matched no objects". Then keep copies of the manifests as they are now (outside the repository):
+
+   ```bash
+   SAVE=$(mktemp -d)
+   gcloud storage cat "gs://<BUCKET>/manifests/dataset_versions.jsonl" > "$SAVE/dataset_versions_before.jsonl"
+   gcloud storage cat "gs://<BUCKET>/manifests/model_versions.jsonl" > "$SAVE/model_versions_before.jsonl"
+   wc -l "$SAVE"/*.jsonl
+   ```
+
+## M4-3. The runs (in this order)
+
+Both runs write only new objects and append one line to a manifest. The manifest is rewritten whole; the previous generation stays for 7 days (object
+versioning with a lifecycle rule). Each run needs the settings from M4-2.
+
+```bash
+python src/store_m4_data.py
+```
+
+The script checks the bucket first and writes nothing if anything already exists at its targets. It downloads the 18 snapshot objects and compares their
+SHA-256 with the local files, then uploads the six files, then writes `manifests/raw_files_2026.jsonl` and appends the dataset record. It prints:
+
+```
+Snapshot check passed: 18 files match manifest.jsonl.
+2026 data: 29527 feature rows, 18 snapshot files, commit <commit>
+Uploaded m4/processed/2026/features_2026.parquet (29527 rows)
+Uploaded m4/processed/2026/validation_report_2026.csv (12 rows)
+Uploaded m4/processed/2026/high_value_audit_2026.csv (2 rows)
+Uploaded m4/processed/2026/run_record_2026.json
+Uploaded m4/processed/2026/snapshot_2026_quality.csv (12 rows)
+Uploaded m4/processed/2026/snapshot_2026_gaps.csv (27 rows)
+Wrote manifests/raw_files_2026.jsonl (18 lines)
+Manifest entry <dataset run id> appended to manifests/dataset_versions.jsonl
+```
+
+```bash
+python src/store_models.py --model-dir models/xgboost/v4 --dataset-run-id <M3_RUN_ID>
+```
+
+The dataset run ID must be passed: `manifests/dataset_versions.jsonl` now ends with the 2026 record, so the default `latest` would name that record, and v4's
+features come from `<M3_RUN_ID>`. A model version is immutable, so the script stops if `models/xgboost/v4/` has any object. It prints:
+
+```
+Model xgboost/v4: 4 files, MLflow run <run id>, commit <commit>
+Uploaded models/xgboost/v4/config.yaml
+Uploaded models/xgboost/v4/metadata.json
+Uploaded models/xgboost/v4/metrics.json
+Uploaded models/xgboost/v4/model.json
+Manifest entry appended to manifests/model_versions.jsonl. Model stored under gs://<BUCKET>/models/xgboost/v4/
+```
+
+## M4-4. Check what was written
+
+```bash
+gcloud storage ls -r "gs://<BUCKET>/m4/processed/2026/"            # six objects
+gcloud storage ls -r "gs://<BUCKET>/models/xgboost/"               # v3 (unchanged) and v4
+gcloud storage cat "gs://<BUCKET>/manifests/raw_files_2026.jsonl" | wc -l        # 18
+gcloud storage cat "gs://<BUCKET>/manifests/dataset_versions.jsonl" | tail -n 1  # the 2026 record
+gcloud storage cat "gs://<BUCKET>/manifests/model_versions.jsonl" | tail -n 1    # the v4 record
+```
+
+The stored files must hash to what the records say, and the earlier manifest lines must be unchanged:
+
+```bash
+gcloud storage cat "gs://<BUCKET>/m4/processed/2026/features_2026.parquet" | sha256sum         # 29610ec23c6c8266e5e7fb65cf69cca65052684ce0c2630f1fde373bf12a1c71
+gcloud storage cat "gs://<BUCKET>/models/xgboost/v4/model.json" | sha256sum                    # 8893efd11f33fd608f0fe199f37136438ef94d83ca531e484af391c741c13cd3
+N=$(wc -l < "$SAVE/dataset_versions_before.jsonl")
+gcloud storage cat "gs://<BUCKET>/manifests/dataset_versions.jsonl" | head -n "$N" | cmp - "$SAVE/dataset_versions_before.jsonl" && echo "M3 dataset lines unchanged"
+N=$(wc -l < "$SAVE/model_versions_before.jsonl")
+gcloud storage cat "gs://<BUCKET>/manifests/model_versions.jsonl" | head -n "$N" | cmp - "$SAVE/model_versions_before.jsonl" && echo "M3 model lines unchanged"
+```
+
+The 2026 dataset record has `dataset_kind` `m4_promotion_check_2026`, `row_counts` `{"promotion_check_2026": 29527}`, a `raw_data_version` that equals
+the SHA-256 of `manifests/raw_files_2026.jsonl`, and six entries under `outputs`. The v4 model record has the experiment `m4_retraining`, the dataset run
+`<M3_RUN_ID>` and an empty `metrics` (the M3 scores do not apply: 2024 is training data for v4; its 2026 and 2025 results are in `reports/m4/`).
+
+## M4-5. If a run stops
+
+Nothing is overwritten by a rerun: both scripts refuse to start when their targets exist. Find where the run stopped, remove only what it wrote (list first,
+then delete) and run it again.
+
+| The run stopped | What exists | Recovery |
+|---|---|---|
+| With `STOPPED:` before any upload (missing local file, snapshot object missing or different, target already exists) | nothing new | Fix the cause named in the message; run again. |
+| During the uploads of `store_m4_data.py` | some of the six objects under `m4/processed/2026/`; no manifest lines | `gcloud storage ls -r "gs://<BUCKET>/m4/processed/2026/"`, check that `manifests/raw_files_2026.jsonl` does not exist, then `gcloud storage rm -r "gs://<BUCKET>/m4/processed/2026/"` and run again. |
+| After `raw_files_2026.jsonl` was written, before the dataset record (or the append reported that the manifest changed meanwhile) | the six objects and `raw_files_2026.jsonl`; no 2026 line in `dataset_versions.jsonl` | Check with `gcloud storage cat "gs://<BUCKET>/manifests/dataset_versions.jsonl" \| tail -n 1`; remove the six objects and `manifests/raw_files_2026.jsonl`; run again. |
+| During the uploads of `store_models.py` | some objects under `models/xgboost/v4/`; no line in `model_versions.jsonl` | Remove `models/xgboost/v4/` the same way; run again. |
+| A manifest line is wrong after the run | the line | Do not edit a manifest by hand. Within 7 days the earlier generation is still there: `gcloud storage ls -a "gs://<BUCKET>/manifests/dataset_versions.jsonl"` lists the generations; copy the one you want back with `gcloud storage cp "gs://<BUCKET>/manifests/dataset_versions.jsonl#<GENERATION>" "gs://<BUCKET>/manifests/dataset_versions.jsonl"`. The `$SAVE` copies from M4-2 are the other way back. |
+
+A deleted object is only a non-current version for 7 days (versioning on, a lifecycle rule deletes non-current versions at age 7 days), so the 7-day window
+applies to every deletion above.
+
+## M4-6. What the bucket holds
+
+| Prefix | Contents | Recorded in |
+|---|---|---|
+| `raw/` | the 86 original files of the 2018-2025 dataset | `manifests/raw_files.jsonl` |
+| `processed/` | the M3 stages: canonical hourly, 3-hour blocks, features, the splits and `scalers/scalers.json` | `manifests/dataset_versions.jsonl` |
+| `metadata/` | `station_reference.csv` | `manifests/dataset_versions.jsonl` |
+| `models/xgboost/v3/` | the M3 champion; `v4/` is added by M4-3 | `manifests/model_versions.jsonl` |
+| `m4/snapshot_2026-12-11/` | the 2026 snapshot: 18 data files, `manifest.jsonl`, `_provenance/` (22 objects) | `manifests/raw_files_2026.jsonl` (the 18 data files) |
+| `m4/processed/2026/` | the six files of M4-3 | `manifests/dataset_versions.jsonl` |
+| `m4/coverage_check_2026-12-11/` | a first check of how far the 2026 data of the 12 stations reached (20 objects); not used by M4 | its own `manifest.jsonl` |
+| `frozen/m3-20261019T213934Z/` | a copy of the M3 raw files, processed stages, manifests and metadata as they were when M3 was finished (98 objects), so a later rerun of an M3 store script cannot lose them | its own contents |
+| `mlflow-backup/` | the MLflow stores of M3 and of M4 (the registry that promotes `xgboost-v4`) | none (a backup copy) |
+
+Two temporary holds protect `frozen/m3-…/` and `m4/snapshot_2026-12-11/`; they are released before the bucket is deleted at the end of the project, for example
+`gcloud storage objects update -r "gs://<BUCKET>/frozen/m3-20261019T213934Z/" --no-temporary-hold` and the same for `m4/snapshot_2026-12-11/`.

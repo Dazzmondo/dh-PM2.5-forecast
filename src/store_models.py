@@ -117,7 +117,7 @@ def main():
     entry = {
         "model_id": f"{model_type}/{version}", "model_type": model_type, "model_version": version,
         "created_timestamp_utc": datetime.now(timezone.utc).isoformat(),
-        "mlflow_run_id": metadata.get("mlflow_run_id"), "experiment": metadata.get("experiment"), "git_commit": metadata.get("git_commit"),
+        "mlflow_run_id": metadata.get("mlflow_run_id"), "experiment": metadata.get("experiment") or config.get("experiment"), "git_commit": metadata.get("git_commit"),
         "dataset_run_id": dataset["dataset_run_id"],
         "dataset_run_id_source": "named" if args.dataset_run_id != "latest" else ("model metadata" if recorded != "not set" else "latest record at upload time"),
         "raw_data_version": dataset.get("raw_data_version"), "scaler_artefact_sha256": scaler,
