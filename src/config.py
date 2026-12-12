@@ -19,8 +19,9 @@ Paths are anchored to the repository, not to the folder you happen to run
 from, so `python src/canonicalize_raw_data.py` works from anywhere.
 
 Also here: PIPELINE_VERSION and git_commit() (both written into every
-manifest record) and check_gcp_settings() (stops the two GCS scripts with a
-clear message if the project and bucket have not been set).
+manifest record), check_gcp_settings() (stops the two GCS scripts with a
+clear message if the project and bucket have not been set) and
+refuse_new_data_in_raw_data() (used by the download scripts).
 """
 import subprocess
 from pathlib import Path
@@ -41,6 +42,22 @@ def check_gcp_settings(project_id: str, bucket_name: str) -> None:
     if project_id.startswith("your-") or bucket_name.startswith("your-"):
         raise SystemExit("GCP_PROJECT_ID and GCS_BUCKET_NAME are not set. Set them as environment variables "
                          "(PowerShell: $env:GCP_PROJECT_ID=\"...\"; $env:GCS_BUCKET_NAME=\"...\") and run again.")
+
+
+def refuse_new_data_in_raw_data(out: Path, is_new_data: bool) -> None:
+    """Stop if data newer than the 2018-2025 dataset would be saved under raw_data/.
+
+    "New" means days after 2025 or the EEA up-to-date feed. upload_raw_data.py mirrors raw_data/ into the bucket and
+    writes the raw-file manifest, so such files would change the record of the 2018-2025 dataset, and the EEA verified
+    and up-to-date files of one station have the same file name. Give those downloads a folder of their own, for example
+    --out raw_data_m4/snapshot_2026-12-11.
+    """
+    raw = RAW_DIR.resolve()
+    out = out.resolve()
+    if is_new_data and (out == raw or raw in out.parents):
+        raise SystemExit("STOPPED: this request is for data after 2025 (or the EEA up-to-date feed), which must not be "
+                         f"saved under {RAW_DIR}. Pass --out with another folder, "
+                         "for example --out raw_data_m4/snapshot.")
 
 
 # Bump this when the pipeline's behaviour changes. It is written into every manifest record.

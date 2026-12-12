@@ -11,6 +11,16 @@ WHAT IT DOES
     canonicalize_raw_data.py reads these files. Files that already exist are skipped, so an
     existing file is never overwritten.
 
+OPTIONS (all optional; with none the script does what it always did: each station's start to 2025-12-31 into raw_data/)
+    --start YYYY-MM-DD       first day, instead of each station's availability_start
+    --end YYYY-MM-DD         last day, instead of 2025-12-31
+    --out <folder>           save under <folder>/epa/<raw_folder>/ instead of raw_data/epa/<raw_folder>/
+    --exclude-held-out       skip the held-out stations (no EPA station is held out, so this changes nothing here)
+    An --end after 2025-12-31 is refused unless --out points outside raw_data/ (see config.refuse_new_data_in_raw_data).
+    The Milestone 4 snapshot was made with:
+        python src/download_epa.py --start 2026-01-01 --end 2026-11-30 --exclude-held-out \
+            --out raw_data_m4/snapshot_2026-12-11
+
 HOW airquality.ie WORKS (found with the browser's Network tab and then checked)
     https://airquality.ie/readings?station=EPA-21&dateFrom=01+Jan+2022&dateTo=02+Jul+2022
     is an ordinary page request. The server writes the readings straight into the HTML, inside
@@ -36,6 +46,7 @@ HOW THE OUTPUT DIFFERS FROM THE BROWSER'S "Download CSV"
 
 Requires: pip install requests
 """
+import argparse
 import re
 import sys
 import time
@@ -44,14 +55,15 @@ from pathlib import Path
 
 import requests
 
-from config import RAW_DIR
+from config import RAW_DIR, refuse_new_data_in_raw_data
+from create_splits import HELD_OUT_STATIONS
 from stations import load_station_reference
 
-# Where the files go: raw_data/epa/. The station sub-folder (for example dublin/dublinRathmines)
+# Where the files go: <out>/epa/ (--out, default raw_data/). The station sub-folder (for example dublin/dublinRathmines)
 # comes from the raw_folder column of station_reference.csv and is added in main().
-LOCAL_RAW_DIR = RAW_DIR / "epa"
 
-# Last day to download. 2026 is deliberately not downloaded: it is reserved for the update demo.
+# Last day to download by default (--end replaces it). 2026 is not part of the 2018-2025 dataset and is only downloaded
+# on request, into its own folder.
 END_DATE = date(2025, 12, 31)
 
 WINDOW_DAYS = 183          # days per request (end = start + 182 days)
@@ -62,7 +74,20 @@ REQUEST_PAUSE_SECONDS = 2  # pause between windows, so the public server is not 
 # {station_id} is the airquality.ie id from station_reference.csv (for example EPA-22); the dates look
 # like "01 Jan 2022" (the "+" is a space in a URL).
 URL_TEMPLATE = "https://airquality.ie/readings?station={station_id}&dateFrom={start}&dateTo={end}"
-USER_AGENT = "SETU-course-project-PM25-forecast (student research; contact dazzmondo95@yahoo.ie)"
+USER_AGENT = "SETU-course-project-PM25-forecast (student research; https://github.com/Dazzmondo/dh-PM2.5-forecast)"
+
+
+def parse_args(argv=None):
+    """Read the command line. With no options the behaviour is the original one (each station's start to 2025-12-31)."""
+    parser = argparse.ArgumentParser(description="Download the EPA Ireland (airquality.ie) readings.")
+    parser.add_argument("--start", type=date.fromisoformat, help="first day (default: station's availability_start)")
+    parser.add_argument("--end", type=date.fromisoformat, default=END_DATE, help="last day (default: 2025-12-31)")
+    parser.add_argument("--out", type=Path, default=RAW_DIR, help="root folder; files go to <out>/epa/<raw_folder>/")
+    parser.add_argument("--exclude-held-out", action="store_true", help="skip the held-out stations (none are Irish)")
+    args = parser.parse_args(argv)
+    if args.start and args.start > args.end:   # otherwise no window would be made and the run would report "0 saved"
+        parser.error(f"--start ({args.start}) is later than --end ({args.end})")
+    return args
 
 
 def windows(start: date, end: date):
@@ -179,15 +204,22 @@ def download_window(station_id: str, start: date, end: date, dest: Path) -> str:
     return "saved"
 
 
-def main():
+def main(argv=None):
     """Download every missing station-window file for the Irish stations and print a summary."""
+    args = parse_args(argv)
+    refuse_new_data_in_raw_data(args.out, args.end > END_DATE)
     stations = load_station_reference()   # validated station table (stops with a clear message if it is malformed)
+    if args.exclude_held_out:
+        stations = stations[~stations["station_id"].isin(HELD_OUT_STATIONS)]
     counts = {"saved": 0, "skipped": 0, "no data": 0, "failed": 0}
     for _, st in stations[stations.source == "epa"].iterrows():
         prefix = file_prefix(st.raw_folder, st.city)
         # availability_start is each station's first available date (Galway Briarhill: 2022-12-22)
-        for w_start, w_end in windows(st.availability_start.date(), END_DATE):
-            dest = LOCAL_RAW_DIR / st.raw_folder / file_name(prefix, w_start, w_end)
+        first_day = st.availability_start.date()
+        if args.start:
+            first_day = max(first_day, args.start)   # --start can shorten the range, never begin before the station
+        for w_start, w_end in windows(first_day, args.end):
+            dest = args.out / "epa" / st.raw_folder / file_name(prefix, w_start, w_end)
             if dest.exists():   # re-runs skip files already downloaded
                 counts["skipped"] += 1
                 continue

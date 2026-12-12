@@ -55,7 +55,7 @@ MAX_RETRIES = 3            # tries per country before giving up
 RETRY_DELAY_SECONDS = 3    # pause between tries
 REQUEST_PAUSE_SECONDS = 2  # pause between countries, so the public server is not hammered
 TIMEOUT_SECONDS = 300      # building a country's table can take a while on the server
-USER_AGENT = "SETU-course-project-PM25-forecast (student research; contact dazzmondo95@yahoo.ie)"
+USER_AGENT = "SETU-course-project-PM25-forecast (student research; https://github.com/Dazzmondo/dh-PM2.5-forecast)"
 
 
 def fetch_country_csv(viewer_name: str) -> bytes:

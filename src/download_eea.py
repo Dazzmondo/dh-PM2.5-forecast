@@ -25,14 +25,22 @@ WHAT TO EXPECT IN THE FILES
     before 2018 are labelled "excluded" by create_splits.py. The values on hours that these files
     share with the EEA web app's download are identical (tested).
 
-    Only VERIFIED data (dataset 2, E1a) is downloaded. The "up-to-date"
-    dataset (dataset 1, E2a) is deliberately not used here: it is unverified and, for these
-    stations, only holds 2026. It is the likely source for the 2026 update demo (a later milestone).
-    Verified and up-to-date files of one sampling point have the SAME file name, so never save them
-    in the same folder.
+    By default only VERIFIED data (dataset 2, E1a) is downloaded: that is the 2018-2025 dataset. The "up-to-date"
+    dataset (dataset 1, E2a) is unverified (its files carry Verification flags 1, 2 or 3 per station) and, for
+    these stations, only holds the current year. --dataset up-to-date asks for it; it was the source of the
+    Milestone 4 snapshot. Verified and up-to-date files of one sampling point have the SAME file name, so they
+    must never be saved in the same folder: with --dataset up-to-date the script refuses to write under raw_data/.
+
+OPTIONS (all optional; with none the script does exactly what it always did: verified data into raw_data/)
+    --dataset up-to-date     ask for the EEA up-to-date feed (dataset 1) instead of the verified one (dataset 2)
+    --out <folder>           save under <folder>/eea/<raw_folder>/ instead of raw_data/eea/<raw_folder>/
+    --exclude-held-out       skip the held-out stations (Paris Gennevilliers and Paris Saint-Denis)
+    The Milestone 4 snapshot was made with:
+        python src/download_eea.py --dataset up-to-date --exclude-held-out --out raw_data_m4/snapshot_2026-12-11
 
 Requires: pip install requests pandas pyarrow
 """
+import argparse
 import io
 import sys
 import time
@@ -41,15 +49,16 @@ from pathlib import Path
 import pandas as pd
 import requests
 
-from config import RAW_DIR
+from config import RAW_DIR, refuse_new_data_in_raw_data
+from create_splits import HELD_OUT_STATIONS
 from stations import load_station_reference
 
-# Where the files go: raw_data/eea/. The station sub-folder (for example madrid/madridCuatroCaminos)
-# comes from the raw_folder column of station_reference.csv and is added in main().
-LOCAL_RAW_DIR = RAW_DIR / "eea"
+# Where the files go: <out>/eea/ (--out, default raw_data/). The station sub-folder (for example
+# madrid/madridCuatroCaminos) comes from the raw_folder column of station_reference.csv and is added in main().
 
 API_URL = "https://eeadmz1-downloads-api-appservice.azurewebsites.net/ParquetFile/urls"
 DATASET_VERIFIED = 2       # EEA dataset numbers: 1 = Up-To-Date (E2a), 2 = Verified (E1a), 3 = Historical
+DATASETS = {"verified": DATASET_VERIFIED, "up-to-date": 1}   # the --dataset choices; verified is the default
 POLLUTANT = "PM2.5"        # the EEA's name for the pollutant
 
 MAX_RETRIES = 3            # tries per request before giving up
@@ -74,16 +83,25 @@ def request_with_retries(method: str, url: str, **kwargs) -> requests.Response:
     raise last_error
 
 
-def list_file_urls(countries: list) -> list:
-    """Return the URLs of all verified PM2.5 Parquet files for these country codes.
+def list_file_urls(countries: list, dataset: int = DATASET_VERIFIED) -> list:
+    """Return the URLs of all PM2.5 Parquet files of one EEA dataset (default: verified) for these country codes.
 
     The response is text with a header line first, then one URL per line (EEA document p.16), so only
     lines starting with "http" are kept.
     """
     body = {"countries": countries, "cities": [], "pollutants": [POLLUTANT],
-            "dataset": DATASET_VERIFIED, "source": "Custom script"}
+            "dataset": dataset, "source": "Custom script"}
     resp = request_with_retries("POST", API_URL, json=body)
     return [line.strip() for line in resp.text.splitlines() if line.strip().startswith("http")]
+
+
+def parse_args(argv=None):
+    """Read the command line. With no options the behaviour is the original one (verified data into raw_data/)."""
+    parser = argparse.ArgumentParser(description="Download the EEA hourly PM2.5 Parquet files.")
+    parser.add_argument("--dataset", choices=list(DATASETS), default="verified", help="EEA dataset (default: verified)")
+    parser.add_argument("--out", type=Path, default=RAW_DIR, help="root folder; files go to <out>/eea/<raw_folder>/")
+    parser.add_argument("--exclude-held-out", action="store_true", help="skip the held-out stations")
+    return parser.parse_args(argv)
 
 
 def is_hourly(content: bytes) -> bool:
@@ -104,13 +122,17 @@ def save_file(content: bytes, dest: Path) -> None:
     tmp.replace(dest)
 
 
-def main():
+def main(argv=None):
     """Download every missing hourly file of the project's EEA stations and print a summary."""
+    args = parse_args(argv)
+    refuse_new_data_in_raw_data(args.out, args.dataset != "verified")
     stations = load_station_reference()   # validated station table (stops with a clear message if it is malformed)
     eea = stations[stations.source == "eea"]
+    if args.exclude_held_out:
+        eea = eea[~eea["station_id"].isin(HELD_OUT_STATIONS)]
     countries = sorted(eea.country.unique())
-    urls = list_file_urls(countries)
-    print(f"The EEA lists {len(urls)} verified {POLLUTANT} files for {countries}.")
+    urls = list_file_urls(countries, DATASETS[args.dataset])
+    print(f"The EEA lists {len(urls)} {args.dataset} {POLLUTANT} files for {countries}.")
 
     counts = {"saved": 0, "skipped": 0, "not hourly": 0, "failed": 0}
     hourly_found = set()   # station_ids that ended up with at least one hourly file on disk
@@ -121,7 +143,7 @@ def main():
             print(f"NOT FOUND: no file for {st.station_id} ({st.source_download_id}) in the EEA list")
         for url in mine:
             name = url.split("/")[-1]
-            dest = LOCAL_RAW_DIR / st.raw_folder / name
+            dest = args.out / "eea" / st.raw_folder / name
             if dest.exists():   # re-runs skip files already downloaded
                 counts["skipped"] += 1
                 hourly_found.add(st.station_id)

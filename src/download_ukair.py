@@ -10,6 +10,14 @@ WHAT IT DOES
     The files are R data files (see "WHY .RData" below). canonicalize_raw_data.py reads them
     (parse_ukair_rdata_file).
 
+OPTIONS (all optional; with none the script does exactly what it always did: 2018-2025 into raw_data/)
+    --years 2026 ...         the years to download, instead of 2018-2025
+    --out <folder>           save under <folder>/uk_air/<raw_folder>/ instead of raw_data/uk_air/<raw_folder>/
+    --exclude-held-out       skip the held-out stations (Derry and the two London stations)
+    A year after 2025 is refused unless --out points outside raw_data/ (see config.refuse_new_data_in_raw_data).
+    The Milestone 4 snapshot was made with:
+        python src/download_ukair.py --years 2026 --exclude-held-out --out raw_data_m4/snapshot_2026-12-11
+
 WHERE IT FITS IN THE PIPELINE
     download_ukair.py  ->  raw_data/uk_air/  ->  upload_raw_data.py (copies to GCS and
     writes the manifest)  ->  canonicalize_raw_data.py  ->  ...
@@ -31,21 +39,22 @@ WHY .RData AND NOT THE CSV FILES OF THE UK-AIR WEBSITE
 
 Requires: pip install requests   (reading the files needs: pip install rdata)
 """
+import argparse
 import sys
 import time
 from pathlib import Path
 
 import requests
 
-from config import RAW_DIR
+from config import RAW_DIR, refuse_new_data_in_raw_data
+from create_splits import HELD_OUT_STATIONS
 from stations import load_station_reference
 
-# Where the files go: raw_data/uk_air/. The station sub-folder (for example
+# Where the files go: <out>/uk_air/ (--out, default raw_data/). The station sub-folder (for example
 # london/londonBloomsbury) comes from the raw_folder column of station_reference.csv
 # and is added in main().
-LOCAL_RAW_DIR = RAW_DIR / "uk_air"
 
-# The years to download. range() stops BEFORE its second number, so
+# The years to download by default (--years replaces them). range() stops BEFORE its second number, so
 # range(2018, 2026) is 2018, 2019, ..., 2025: eight files per station. 
 # Tested: without the 2025 files create_splits.py stops with
 # "held-out stations with no 2025 test rows" for Derry and both London stations,
@@ -58,7 +67,7 @@ REQUEST_PAUSE_SECONDS = 2  # pause between files, so the public server is not ha
 
 # {site} is the source_download_id from station_reference.csv (BEL2, DERR, CLL2, KC1).
 URL_TEMPLATE = "https://uk-air.defra.gov.uk/openair/R_data/{site}_{year}.RData"
-USER_AGENT = "SETU-course-project-PM25-forecast (student research; contact dazzmondo95@yahoo.ie)"
+USER_AGENT = "SETU-course-project-PM25-forecast (student research; https://github.com/Dazzmondo/dh-PM2.5-forecast)"
 
 
 def looks_like_valid_rdata(content: bytes) -> bool:
@@ -105,14 +114,27 @@ def download_station_year(site_code: str, year: int, dest: Path) -> str:
     return "failed"
 
 
-def main():
+def parse_args(argv=None):
+    """Read the command line. With no options the behaviour is the original one (2018-2025 into raw_data/)."""
+    parser = argparse.ArgumentParser(description="Download the UK-AIR yearly .RData files.")
+    parser.add_argument("--years", nargs="+", type=int, default=list(YEARS), help="years (default: 2018-2025)")
+    parser.add_argument("--out", type=Path, default=RAW_DIR, help="root folder; files go to <out>/uk_air/<raw_folder>/")
+    parser.add_argument("--exclude-held-out", action="store_true", help="skip the held-out stations")
+    return parser.parse_args(argv)
+
+
+def main(argv=None):
     """Download every missing station-year file for the UK-AIR stations and print a summary."""
+    args = parse_args(argv)
+    refuse_new_data_in_raw_data(args.out, any(year > max(YEARS) for year in args.years))
     stations = load_station_reference()   # validated station table (stops with a clear message if it is malformed)
+    if args.exclude_held_out:
+        stations = stations[~stations["station_id"].isin(HELD_OUT_STATIONS)]
     counts = {"saved": 0, "skipped": 0, "missing": 0, "failed": 0}
     for _, st in stations[stations.source == "uk_air"].iterrows():
-        for year in YEARS:
+        for year in args.years:
             # st.raw_folder, e.g. "london/londonKensington"; st.source_download_id, e.g. "KC1"
-            dest = LOCAL_RAW_DIR / st.raw_folder / f"{st.source_download_id}_{year}.RData"
+            dest = args.out / "uk_air" / st.raw_folder / f"{st.source_download_id}_{year}.RData"
             # A year that already exists is skipped.
             # RISK: an existing file is never refreshed (see the module docstring).
             if dest.exists():

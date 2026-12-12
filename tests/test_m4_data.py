@@ -1,12 +1,22 @@
-"""Milestone 4 row selection (periods from timestamps) and the snapshot check. Made-up rows; real station reference."""
+"""Milestone 4 row selection (periods from timestamps), the snapshot check and its quality table, and the download options.
+Made-up rows; real station reference."""
 import hashlib
+import inspect
 import json
+from datetime import date
 
 import pandas as pd
 import pytest
+import requests
 
+import check_snapshot_2026 as chk
+import download_eea
+import download_epa
+import download_source_metadata
+import download_ukair
 import m4_data
 import m4_prepare_2026 as prep
+from config import RAW_DIR, refuse_new_data_in_raw_data
 
 HELD = "FR04002"
 
@@ -99,3 +109,110 @@ def test_write_manifest_lists_the_files_and_never_overwrites(tmp_path, monkeypat
     prep.check_snapshot()                                            # the written manifest passes the check
     with pytest.raises(SystemExit):
         prep.write_manifest()
+
+
+# ---------------------------------------------------------------- the snapshot quality table (check_snapshot_2026.py)
+
+def test_gap_runs_groups_consecutive_hours():
+    hours = pd.DatetimeIndex(pd.to_datetime(["2026-02-01 00:00", "2026-02-01 01:00", "2026-02-01 05:00", "2026-02-02 00:00",
+                                             "2026-02-02 01:00", "2026-02-02 02:00"], utc=True))
+    assert [r[2] for r in chk.gap_runs(hours)] == [2, 1, 3]
+    assert chk.gap_runs(pd.DatetimeIndex([], tz="UTC")) == []
+
+
+def test_summarise_counts_the_window_only_and_finds_the_gaps():
+    index = chk.WINDOW.append(pd.DatetimeIndex([pd.Timestamp("2026-12-01 00:00", tz="UTC")]))   # one row after the window
+    values = pd.Series(5.0, index=index)
+    values.iloc[100:130] = float("nan")          # 30 hours with a row but no value
+    values.iloc[1000:1010] = float("nan")        # 10 hours
+    values = values.drop(index[2000:2050])       # 50 hours with no row at all
+    values.iloc[3000] = -2.0
+    values.iloc[3001] = 150.0
+    out = chk.summarise(values)
+    assert out["window_hours"] == 8016 and out["hours_with_value"] == 8016 - 30 - 10 - 50
+    assert out["longest_gap_hours"] == 50 and out["gaps_of_24h_or_more"] == 2 and out["hours_in_those_gaps"] == 80
+    assert out["negative_values"] == 1 and out["values_above_100"] == 1 and out["rows_after_30_nov_not_used"] == 1
+
+
+# ---------------------------------------------------------------- the download scripts' options
+
+def test_download_defaults_are_the_original_behaviour():
+    ukair, epa, eea = download_ukair.parse_args([]), download_epa.parse_args([]), download_eea.parse_args([])
+    assert ukair.years == list(range(2018, 2026)) and ukair.out == RAW_DIR and not ukair.exclude_held_out
+    assert epa.start is None and epa.end == date(2025, 12, 31) and epa.out == RAW_DIR and not epa.exclude_held_out
+    assert eea.dataset == "verified" and download_eea.DATASETS[eea.dataset] == 2 and eea.out == RAW_DIR
+    assert inspect.signature(download_eea.list_file_urls).parameters["dataset"].default == 2
+
+
+def test_download_scripts_carry_no_personal_contact_address():
+    for module in (download_epa, download_ukair, download_source_metadata):
+        assert "@" not in module.USER_AGENT and "https://github.com/" in module.USER_AGENT
+
+
+def test_new_data_is_refused_inside_raw_data_only(tmp_path):
+    for inside in (RAW_DIR, RAW_DIR / "eea", RAW_DIR / "epa" / "cork"):
+        with pytest.raises(SystemExit):
+            refuse_new_data_in_raw_data(inside, True)
+        refuse_new_data_in_raw_data(inside, False)                          # the 2018-2025 downloads are allowed there
+    refuse_new_data_in_raw_data(tmp_path, True)
+    refuse_new_data_in_raw_data(RAW_DIR.parent / "raw_data_m4" / "snapshot", True)   # a sibling folder, not inside raw_data/
+
+
+def test_each_download_script_stops_before_any_request_when_asked_for_new_data_into_raw_data(monkeypatch):
+    def no_request(*args, **kwargs):
+        raise AssertionError("a network request was made")
+    for name in ("get", "post", "request"):
+        monkeypatch.setattr(requests, name, no_request)
+    with pytest.raises(SystemExit):
+        download_ukair.main(["--years", "2026"])
+    with pytest.raises(SystemExit):
+        download_epa.main(["--end", "2026-11-30"])
+    with pytest.raises(SystemExit):
+        download_eea.main(["--dataset", "up-to-date"])
+
+
+def recorded_destinations(monkeypatch, module, function, argv):
+    """Run module.main(argv) with the download function replaced by a recorder; returns the destination paths."""
+    seen = []
+    monkeypatch.setattr(module, function, lambda *args: seen.append(args[-1]) or "saved")
+    monkeypatch.setattr(module.time, "sleep", lambda seconds: None)
+    module.main(argv)
+    return seen
+
+
+def test_ukair_years_out_and_held_out_options(monkeypatch, tmp_path):
+    seen = recorded_destinations(monkeypatch, download_ukair, "download_station_year",
+                                 ["--years", "2026", "--exclude-held-out", "--out", str(tmp_path)])
+    assert seen == [tmp_path / "uk_air" / "belfast" / "BEL2_2026.RData"]       # the other three UK stations are held out
+    seen = recorded_destinations(monkeypatch, download_ukair, "download_station_year", ["--years", "2026", "--out", str(tmp_path)])
+    assert len(seen) == 4
+
+
+def test_epa_start_end_and_out_options(monkeypatch, tmp_path):
+    seen = recorded_destinations(monkeypatch, download_epa, "download_window",
+                                 ["--start", "2026-01-01", "--end", "2026-11-30", "--exclude-held-out", "--out", str(tmp_path)])
+    names = sorted(path.relative_to(tmp_path).as_posix() for path in seen)
+    assert len(names) == 12                                                    # six stations, two windows each
+    assert "epa/cork/cork010126-020726.csv" in names and "epa/cork/cork030726-301126.csv" in names
+
+
+def test_epa_start_after_end_is_an_error(monkeypatch):
+    monkeypatch.setattr(download_epa, "download_window", lambda *args: pytest.fail("a download was attempted"))
+    with pytest.raises(SystemExit) as stopped:
+        download_epa.main(["--start", "2026-12-01", "--end", "2026-11-30", "--out", "raw_data_m4/none"])
+    assert stopped.value.code == 2
+    assert download_epa.parse_args(["--start", "2026-11-30", "--end", "2026-11-30"]).start == date(2026, 11, 30)   # equal days are fine
+
+
+def test_eea_dataset_out_and_held_out_options(monkeypatch, tmp_path):
+    asked, saved = [], []
+    listing = ["https://example.invalid/SPO-DK0034A_06001_104.parquet", "https://example.invalid/SPO-FR04002_06001_1.parquet"]
+    monkeypatch.setattr(download_eea, "list_file_urls", lambda countries, dataset=2: asked.append(dataset) or listing)
+    monkeypatch.setattr(download_eea, "request_with_retries", lambda method, url, **kw: type("Response", (), {"content": b"x"})())
+    monkeypatch.setattr(download_eea, "is_hourly", lambda content: True)
+    monkeypatch.setattr(download_eea, "save_file", lambda content, dest: saved.append(dest))
+    monkeypatch.setattr(download_eea.time, "sleep", lambda seconds: None)
+    with pytest.raises(SystemExit):     # the other stations are not in this made-up list, which the script reports and stops on
+        download_eea.main(["--dataset", "up-to-date", "--exclude-held-out", "--out", str(tmp_path)])
+    assert asked == [1]
+    assert saved == [tmp_path / "eea" / "copenhagen" / "SPO-DK0034A_06001_104.parquet"]   # the Paris file is held out
