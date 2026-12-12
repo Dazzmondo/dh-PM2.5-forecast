@@ -16,8 +16,6 @@ same way as in training.
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-import numpy as np
-
 N_BLOCKS = 8                    # blocks in a request: t-7 ... t
 BLOCK_HOURS = 3
 HORIZON_BLOCKS = 2              # the target block is two blocks after the origin block (6 h after its start)
@@ -41,12 +39,13 @@ def local_time_parts(origin_start_utc: datetime, timezone: str) -> tuple:
     return midpoint.hour + midpoint.minute / 60, local_start.month
 
 
-def build_features(values, origin_starts: list, timezones: list) -> np.ndarray:
-    """Feature matrix (n rows, 10 columns in FEATURE_NAMES order).
+def build_features(values, origin_starts: list, timezones: list):
+    """Feature matrix (a NumPy array: n rows, 10 columns in FEATURE_NAMES order).
 
     values: n x 8 PM2.5 block means, oldest first, the last column being the origin block. origin_starts: the n origin block starts
     (aware datetimes, UTC). timezones: the n IANA time-zone names.
     """
+    import numpy as np   # imported here so the deploy script, which only needs FEATURE_NAMES, runs without NumPy on the VM
     v = np.asarray(values, dtype=float)
     if v.ndim != 2 or v.shape[1] != N_BLOCKS:
         raise ValueError(f"expected an n x {N_BLOCKS} array of block means, got shape {v.shape}")

@@ -22,7 +22,7 @@ Rules (each was approved before it was written):
 
 OUTPUT: reports/m4/deployment_record.json, reports/m4/rollback_drill.json (no local paths or addresses)
 
-Requires: Docker; for resolve/rollback also mlflow (pip install mlflow); `up --bundle-sha256` needs only numpy.
+Requires: Docker; for resolve/rollback also mlflow (pip install mlflow); `up --bundle-sha256` needs only the standard library.
 """
 import argparse
 import json

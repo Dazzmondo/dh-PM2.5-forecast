@@ -558,3 +558,238 @@ applies to every deletion above.
 
 Two temporary holds protect `frozen/m3-…/` and `m4/snapshot_2026-12-11/`; they are released before the bucket is deleted at the end of the project, for example
 `gcloud storage objects update -r "gs://<BUCKET>/frozen/m3-20261019T213934Z/" --no-temporary-hold` and the same for `m4/snapshot_2026-12-11/`.
+
+---
+
+# Milestone 4: the load test on two VMs
+
+A **service VM** runs the forecast service in its container. A **load-generator VM** runs Locust in a container and calls the service VM's internal
+address. Both are created as the Milestone 3 CPU VM was (section 4), with no GPU and no service account, because neither reads the bucket. Commands
+marked **laptop** run in Git Bash from the repository root; the others run in an SSH session on the named VM.
+
+| Name | Value |
+|---|---|
+| `<PROJECT_ID>` | the Google Cloud project |
+| `<ZONE>` | `europe-west2-b` |
+| `<COMMIT>` | the pushed commit both VMs check out |
+| `<SERVICE_IP>` | the service VM's internal address (step L4) |
+| v4 bundle | `57899fe652a3858b70b0ce69d1d06ec416b84a264d4c681556cb78f0059c4beb` |
+| v3 bundle | `748e6c5fd9c070d87404b842e4cb9e143d8dcdbc297956cc656baa222525b3e6` |
+
+## L1. Before creating anything
+
+1. **laptop:** commit and push. `git rev-parse HEAD` gives `<COMMIT>`.
+2. Check that the budget alert of section 1 is still in place.
+
+## L2. Create the VMs (laptop)
+
+```bash
+gcloud compute instances create pm25-service --project=<PROJECT_ID> --zone=<ZONE> --machine-type=n1-standard-8 --min-cpu-platform="Intel Skylake" --image-family=ubuntu-2204-lts --image-project=ubuntu-os-cloud --boot-disk-size=50GB --boot-disk-type=pd-balanced --no-service-account --no-scopes --labels=project=pm25-m4,purpose=loadtest
+```
+
+```bash
+gcloud compute instances create pm25-loadgen --project=<PROJECT_ID> --zone=<ZONE> --machine-type=n1-standard-8 --min-cpu-platform="Intel Skylake" --image-family=ubuntu-2204-lts --image-project=ubuntu-os-cloud --boot-disk-size=50GB --boot-disk-type=pd-balanced --no-service-account --no-scopes --labels=project=pm25-m4,purpose=loadtest
+```
+
+Note the creation times:
+
+```bash
+gcloud compute instances list --filter="labels.project=pm25-m4" --format="table(name,creationTimestamp)"
+```
+
+## L3. Set up both VMs
+
+Connect (one terminal for each):
+
+```bash
+gcloud compute ssh pm25-service --zone=<ZONE> --project=<PROJECT_ID>
+```
+
+```bash
+gcloud compute ssh pm25-loadgen --zone=<ZONE> --project=<PROJECT_ID>
+```
+
+On **both**:
+
+```bash
+sudo apt-get update && sudo apt-get install -y git python3 curl ca-certificates
+```
+
+```bash
+curl -fsSL https://get.docker.com | sudo sh && sudo usermod -aG docker $USER
+```
+
+Log out and back in, then:
+
+```bash
+git clone https://github.com/Dazzmondo/dh-PM2.5-forecast.git && cd dh-PM2.5-forecast && git checkout <COMMIT>
+```
+
+```bash
+mkdir -p ~/records && { lscpu; python3 --version; docker --version; grep PRETTY_NAME /etc/os-release; git rev-parse HEAD; } > ~/records/machine.txt && cat ~/records/machine.txt
+```
+
+## L4. Build and start
+
+On the **service VM**:
+
+```bash
+docker build -f Dockerfile.serving -t pm25-service --build-arg GIT_COMMIT=$(git rev-parse HEAD) .
+```
+
+```bash
+export SERVICE_IP=$(hostname -I | awk '{print $1}'); echo $SERVICE_IP
+```
+
+```bash
+python3 src/m4_deploy.py up --bundle-sha256 57899fe652a3858b70b0ce69d1d06ec416b84a264d4c681556cb78f0059c4beb --host $SERVICE_IP --workers 1 --reports reports/m4/loadtest/vm/v4_w1
+```
+
+Start the resource records (`vmstat` once a second; `docker stats` about every 7 s, as the command itself takes about 2 s):
+
+```bash
+nohup vmstat -t -n 1 > ~/records/vmstat.log 2>&1 & echo $! > ~/records/vmstat.pid
+```
+
+```bash
+nohup sh -c 'while true; do date -u +%FT%TZ; docker stats --no-stream --format "{{.Name}},{{.CPUPerc}},{{.MemUsage}}" pm25-service; sleep 5; done' > ~/records/dockerstats.log 2>&1 & echo $! > ~/records/dockerstats.pid
+```
+
+On the **load-generator VM** (the container uses the VM's network directly, so no Docker network layer sits on the client side):
+
+```bash
+docker run -d --name loadgen --network host -v "$PWD:/work" -w /work python:3.14.2-slim sleep infinity
+```
+
+```bash
+docker exec loadgen pip install --no-cache-dir -c requirements.txt locust numpy
+```
+
+```bash
+export SERVICE_IP=<SERVICE_IP>; docker exec loadgen python -c "import urllib.request as u; print(u.urlopen('http://$SERVICE_IP:8000/model').read()[:120])"
+```
+
+```bash
+nohup vmstat -t -n 1 > ~/records/vmstat.log 2>&1 & echo $! > ~/records/vmstat.pid
+```
+
+Define the sweep (one run of 70 s for each request kind and number of users; the first 10 s are discarded):
+
+```bash
+sweep() { MODEL=$1; W=$2; shift 2; mkdir -p processed_data/m4/loadtest; for KIND in single batch; do for U in "$@"; do RUN=${MODEL}_w${W}_${KIND}_u${U}; echo "$(date -u +%FT%TZ) start $RUN" | tee -a ~/records/runs.log; docker exec -e REQUEST_KIND=$KIND loadgen locust -f loadtest/locustfile.py --headless --processes 4 --users $U --spawn-rate $U --run-time 70s --host http://$SERVICE_IP:8000 --csv processed_data/m4/loadtest/$RUN --only-summary; RC=$?; echo "$(date -u +%FT%TZ) end $RUN exit=$RC" | tee -a ~/records/runs.log; done; done; }
+```
+
+## L5. The runs
+
+Each configuration is started on the service VM and then measured from the load generator. Before replacing the container, keep its start-up and
+error lines (every successful request is also logged, so those lines are left out):
+
+| Step | Service VM | Load generator |
+|---|---|---|
+| 1 | (already running: v4, 1 worker) | `sweep v4 1 1 2 4 8 16 32 64` |
+| 2 | save the log `v4_w1`; start v4 with 2 workers | `sweep v4 2 1 2 4 8 16 32 64` |
+| 3 | save the log `v4_w2`; start v4 with 4 workers | `sweep v4 4 1 2 4 8 16 32 64` |
+| 4 | save the log `v4_w4`; start v3 with 1 worker | `sweep v3 1 1 4 16 64` |
+
+Save the log (change the name each time):
+
+```bash
+docker logs pm25-service 2>&1 | grep -v '" 200 ' > ~/records/service_log_v4_w1.txt
+```
+
+Start the next configuration (change `--workers`, the bundle hash and the `--reports` folder each time):
+
+```bash
+python3 src/m4_deploy.py up --bundle-sha256 57899fe652a3858b70b0ce69d1d06ec416b84a264d4c681556cb78f0059c4beb --host $SERVICE_IP --workers 2 --reports reports/m4/loadtest/vm/v4_w2
+```
+
+Each sweep of seven levels takes about 17 minutes, and the v3 pass about 10. After the v3 sweep, save its log as `service_log_v3_w1.txt`, before L6 replaces the container. Screenshot for `docs/images/m4_loadtest_cpu.png`: run
+`docker stats --no-stream` on the service VM while a level with many users is running.
+
+## L6. Rollback by redeployment, and the API page
+
+The VM has no model registry, so this times the replacement of the running model, by bundle hash. It is not the laptop's alias drill. On the
+**service VM** (the last line of each output is the wall-clock time of the whole command):
+
+```bash
+{ time python3 src/m4_deploy.py up --bundle-sha256 57899fe652a3858b70b0ce69d1d06ec416b84a264d4c681556cb78f0059c4beb --host $SERVICE_IP --reports reports/m4/loadtest/vm/redeploy_start_v4 ; } 2>&1 | tee ~/records/redeploy_start_v4.txt
+```
+
+```bash
+{ time python3 src/m4_deploy.py up --bundle-sha256 748e6c5fd9c070d87404b842e4cb9e143d8dcdbc297956cc656baa222525b3e6 --host $SERVICE_IP --reports reports/m4/loadtest/vm/redeploy_to_v3 ; } 2>&1 | tee ~/records/redeploy_to_v3.txt
+```
+
+```bash
+{ time python3 src/m4_deploy.py up --bundle-sha256 57899fe652a3858b70b0ce69d1d06ec416b84a264d4c681556cb78f0059c4beb --host $SERVICE_IP --reports reports/m4/loadtest/vm/redeploy_back_v4 ; } 2>&1 | tee ~/records/redeploy_back_v4.txt
+```
+
+Screenshot the three outputs for `docs/images/m4_rollback_drill.png`. Then, on the **laptop**, open a tunnel and visit `http://localhost:8000/docs`
+(screenshot `docs/images/m4_service_docs.png`); `exit` closes it:
+
+```bash
+gcloud compute ssh pm25-service --zone=<ZONE> --project=<PROJECT_ID> -- -L 8000:<SERVICE_IP>:8000
+```
+
+## L7. Save everything, then delete
+
+On the **service VM**:
+
+```bash
+kill $(cat ~/records/vmstat.pid) $(cat ~/records/dockerstats.pid)
+```
+
+```bash
+docker image inspect pm25-service --format '{{.Id}}' > ~/records/image_id.txt && docker run --rm pm25-service cat /app/pip_freeze.txt > ~/records/pip_freeze.txt && docker save pm25-service | gzip > ~/pm25-service-image.tar.gz && sha256sum ~/pm25-service-image.tar.gz | tee ~/records/image_tar_sha256.txt && cp -r ~/records ~/service
+```
+
+On the **load-generator VM**:
+
+```bash
+kill $(cat ~/records/vmstat.pid); docker exec loadgen pip freeze > ~/records/pip_freeze.txt && cp -r ~/records ~/loadgen
+```
+
+On the **laptop**:
+
+```bash
+mkdir -p reports/m4/loadtest processed_data/m4/loadtest
+```
+
+```bash
+gcloud compute scp --recurse pm25-service:~/service ./reports/m4/loadtest/ --zone=<ZONE> --project=<PROJECT_ID>
+```
+
+```bash
+gcloud compute scp --recurse pm25-loadgen:~/loadgen ./reports/m4/loadtest/ --zone=<ZONE> --project=<PROJECT_ID>
+```
+
+```bash
+gcloud compute scp --recurse pm25-service:~/dh-PM2.5-forecast/reports/m4/loadtest/vm ./reports/m4/loadtest/ --zone=<ZONE> --project=<PROJECT_ID>
+```
+
+```bash
+gcloud compute scp --recurse pm25-loadgen:~/dh-PM2.5-forecast/processed_data/m4/loadtest ./processed_data/m4/loadtest/ --zone=<ZONE> --project=<PROJECT_ID>
+```
+
+```bash
+gcloud compute scp pm25-service:~/pm25-service-image.tar.gz ./processed_data/m4/loadtest/ --zone=<ZONE> --project=<PROJECT_ID>
+```
+
+```bash
+sha256sum processed_data/m4/loadtest/pm25-service-image.tar.gz; cat reports/m4/loadtest/service/image_tar_sha256.txt
+```
+
+The two hashes must match. Then build the tables and the figure:
+
+```bash
+python loadtest/summarise.py
+```
+
+**Delete only after** the hashes match, the summary lists 50 runs, and the copied folders have been looked at. Deleting removes both disks: the
+clones, the Docker images and containers, the full request logs and anything not copied above.
+
+```bash
+gcloud compute instances delete pm25-service pm25-loadgen --project=<PROJECT_ID> --zone=<ZONE> --delete-disks=all
+```
+
+Note the deletion time (`date -u`), and check Billing, Reports (label `project=pm25-m4`) the next day for the actual charge. The raw Locust files and
+the image file stay in `processed_data/m4/loadtest/`, which git ignores; they go into the final backup to the bucket.
