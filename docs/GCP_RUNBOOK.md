@@ -808,3 +808,215 @@ gcloud compute instances delete pm25-service pm25-loadgen --project=<PROJECT_ID>
 
 Note the deletion time (`date -u`), and check Billing, Reports (label `project=pm25-m4`) the next day for the actual charge. The raw Locust files and
 the image file stay in `processed_data/m4/loadtest/`, which git ignores; they go into the final backup to the bucket.
+
+---
+
+# Milestone 4: repeated load tests, open-loop test, load balancer and failover
+
+`loadtest/run_tests.sh` runs the tests from the load-generator VM without attention: it restarts the service on the service VM(s) over SSH and
+records `vmstat` and `docker stats` there. **Session 1** uses two VMs (5 repeats of the closed-loop sweep with 1, 2, 4 and 8 workers, then
+open-loop runs with k6). **Session 2** uses three VMs and an internal load balancer (1 VM against 2 VMs, then failover with the load
+generator's connections kept open and with a new connection for every request). Placeholders are those of
+the first load test; `<REGION>` is `europe-west2`. A session costs money until the VMs are deleted, including while it sits finished.
+
+## R1. Before creating anything
+
+**laptop:** commit and push; `git rev-parse HEAD` gives `<COMMIT>`. Check that the budget alert is still in place.
+
+## R2. Create and set up the VMs
+
+Create `pm25-service` and `pm25-loadgen` with the two commands of L2. For session 2 also create `pm25-service2` with the `pm25-service` command
+under its new name, then tag both service VMs so that the health check can reach them:
+
+```bash
+gcloud compute instances add-tags pm25-service --tags=pm25-backend --zone=<ZONE> --project=<PROJECT_ID>
+```
+
+```bash
+gcloud compute instances add-tags pm25-service2 --tags=pm25-backend --zone=<ZONE> --project=<PROJECT_ID>
+```
+
+Set up every VM as in L3, also installing `tmux` on the load generator (`sudo apt-get install -y tmux`). On each **service VM**, build the image
+(the first command of L4). On the **load generator**, start the Locust container (the first two commands of L4's load-generator part).
+
+## R3. A temporary key from the load generator to the service VMs
+
+The key exists only on these VMs and is deleted with them. On the **load generator**:
+
+```bash
+ssh-keygen -q -t ed25519 -N "" -f ~/.ssh/pm25_run && cat ~/.ssh/pm25_run.pub
+```
+
+On each **service VM**, add the line it printed (keep the quotes):
+
+```bash
+echo '<PUBLIC_KEY_LINE>' >> ~/.ssh/authorized_keys
+```
+
+Check from the **load generator**, once for each service VM's internal address; it must print the VM's name:
+
+```bash
+ssh -i ~/.ssh/pm25_run -o StrictHostKeyChecking=accept-new <SERVICE_IP> hostname
+```
+
+## R4. The load balancer (session 2 only, laptop)
+
+A regional internal passthrough Network Load Balancer: one address that spreads connections over the VMs that pass the health check.
+
+```bash
+gcloud compute firewall-rules create pm25-allow-health --network=default --direction=INGRESS --action=ALLOW --rules=tcp:8000 --source-ranges=35.191.0.0/16,130.211.0.0/22 --target-tags=pm25-backend --project=<PROJECT_ID>
+```
+
+```bash
+gcloud compute instance-groups unmanaged create pm25-group --zone=<ZONE> --project=<PROJECT_ID>
+```
+
+```bash
+gcloud compute instance-groups unmanaged add-instances pm25-group --instances=pm25-service,pm25-service2 --zone=<ZONE> --project=<PROJECT_ID>
+```
+
+```bash
+gcloud compute health-checks create http pm25-health --region=<REGION> --port=8000 --request-path=/health --check-interval=5s --timeout=5s --unhealthy-threshold=2 --healthy-threshold=2 --project=<PROJECT_ID>
+```
+
+```bash
+gcloud compute backend-services create pm25-backend --load-balancing-scheme=internal --protocol=TCP --region=<REGION> --health-checks=pm25-health --health-checks-region=<REGION> --project=<PROJECT_ID>
+```
+
+```bash
+gcloud compute backend-services add-backend pm25-backend --instance-group=pm25-group --instance-group-zone=<ZONE> --region=<REGION> --project=<PROJECT_ID>
+```
+
+```bash
+gcloud compute forwarding-rules create pm25-lb --load-balancing-scheme=internal --network=default --subnet=default --region=<REGION> --ip-protocol=TCP --ports=8000 --backend-service=pm25-backend --project=<PROJECT_ID>
+```
+
+```bash
+gcloud compute forwarding-rules describe pm25-lb --region=<REGION> --project=<PROJECT_ID> --format="value(IPAddress)"
+```
+
+The last command prints `<BALANCER_IP>`. Once the script has started the services, both VMs should be `HEALTHY`:
+
+```bash
+gcloud compute backend-services get-health pm25-backend --region=<REGION> --project=<PROJECT_ID>
+```
+
+## R5. Run
+
+**Session 2 only, on the load generator, before starting.** Half of the failover runs open a new connection for every request. A closed
+connection keeps its port reserved for about 60 s, which at several hundred requests a second would use up every port. This lets Linux reuse
+closed connections sooner and widens the port range; it changes only the test machine and goes when the VM is deleted:
+
+```bash
+sudo sysctl -w net.ipv4.tcp_tw_reuse=1 net.ipv4.ip_local_port_range="1024 65535" | tee ~/records/sysctl.txt
+```
+
+On the **load generator**, start `tmux` first, so that a lost connection does not stop the run:
+
+```bash
+cd ~/dh-PM2.5-forecast && tmux new -s pm25
+```
+
+Session 1:
+
+```bash
+bash loadtest/run_tests.sh session1 <SERVICE_IP>
+```
+
+Session 2 (`<WORKERS>` and `<SINGLE_CAPACITY>` are the first two numbers in session 1's `choose.txt`):
+
+```bash
+bash loadtest/run_tests.sh session2 <BALANCER_IP> <SERVICE1_IP> <SERVICE2_IP> <WORKERS> <SINGLE_CAPACITY>
+```
+
+`Ctrl+B` then `D` leaves it running; `tmux attach -t pm25` returns to it. It ends with a line starting `DONE`, giving the number of runs and how
+many exited with a failure.
+
+## R6. Screenshots (after the runs, before deleting)
+
+A steady load that records nothing, until `Ctrl+C`:
+
+```bash
+bash loadtest/run_tests.sh demo <ADDRESS> single 64
+```
+
+`<ADDRESS>` is the service VM in session 1 (`docker stats --no-stream` there shows the load) and the balancer in session 2. In session 2, the
+balancer's page in the console shows each VM's health; `docker stop pm25-service` on one service VM shows it turn unhealthy while requests
+continue, and `docker start pm25-service` brings it back. The console's CPU graph of each VM covers the whole session.
+
+## R7. Save everything, then delete
+
+On each **service VM** (stop nothing by hand: the script has stopped its records):
+
+```bash
+docker image inspect pm25-service --format '{{.Id}}' > ~/records/image_id.txt && docker run --rm pm25-service cat /app/pip_freeze.txt > ~/records/pip_freeze.txt && { lscpu; python3 --version; docker --version; grep PRETTY_NAME /etc/os-release; git -C ~/dh-PM2.5-forecast rev-parse HEAD; } > ~/records/machine.txt
+```
+
+Also keep the last container's start-up and error lines (the script saves the earlier ones before each restart) and the image:
+
+```bash
+docker logs pm25-service 2>&1 | grep -v '" 200 ' > ~/records/service_log_last.txt; docker save pm25-service | gzip > ~/pm25-service-image.tar.gz && sha256sum ~/pm25-service-image.tar.gz | tee ~/records/image_tar_sha256.txt
+```
+
+**laptop**, from the repository root; `<N>` is the session number. The image goes to `processed_data/` (git ignores it); compare its hash with
+`image_tar_sha256.txt`:
+
+```bash
+mkdir -p processed_data/m4/loadtest_repeat/session<N> && gcloud compute scp pm25-service:/home/<VM_USER>/pm25-service-image.tar.gz ./processed_data/m4/loadtest_repeat/session<N>/ --zone=<ZONE> --project=<PROJECT_ID>
+```
+
+Then the records and results:
+
+```bash
+mkdir -p processed_data/m4 reports/m4/loadtest_repeat/session<N>/vm
+```
+
+```bash
+gcloud compute scp --recurse pm25-loadgen:/home/<VM_USER>/dh-PM2.5-forecast/processed_data/m4/loadtest_repeat ./processed_data/m4/ --zone=<ZONE> --project=<PROJECT_ID>
+```
+
+```bash
+gcloud compute scp --recurse pm25-loadgen:/home/<VM_USER>/records ./reports/m4/loadtest_repeat/session<N>/loadgen --zone=<ZONE> --project=<PROJECT_ID>
+```
+
+```bash
+gcloud compute scp --recurse pm25-service:/home/<VM_USER>/records ./reports/m4/loadtest_repeat/session<N>/service --zone=<ZONE> --project=<PROJECT_ID>
+```
+
+```bash
+gcloud compute scp --recurse pm25-service:/home/<VM_USER>/dh-PM2.5-forecast/reports/m4/loadtest_repeat/vm ./reports/m4/loadtest_repeat/session<N>/ --zone=<ZONE> --project=<PROJECT_ID>
+```
+
+In session 2, repeat the last two for `pm25-service2`, into `session2/service2`. Then build the tables:
+
+```bash
+python loadtest/summarise.py --repeats
+```
+
+**Delete only after** the run count is right and the copied folders have been looked at. In session 2, delete the balancer first, in this order:
+
+```bash
+gcloud compute forwarding-rules delete pm25-lb --region=<REGION> --project=<PROJECT_ID>
+```
+
+```bash
+gcloud compute backend-services delete pm25-backend --region=<REGION> --project=<PROJECT_ID>
+```
+
+```bash
+gcloud compute health-checks delete pm25-health --region=<REGION> --project=<PROJECT_ID>
+```
+
+```bash
+gcloud compute instance-groups unmanaged delete pm25-group --zone=<ZONE> --project=<PROJECT_ID>
+```
+
+```bash
+gcloud compute firewall-rules delete pm25-allow-health --project=<PROJECT_ID>
+```
+
+Then the VMs (add `pm25-service2` in session 2). This removes their disks, with the temporary key:
+
+```bash
+gcloud compute instances delete pm25-service pm25-loadgen --project=<PROJECT_ID> --zone=<ZONE> --delete-disks=all
+```
