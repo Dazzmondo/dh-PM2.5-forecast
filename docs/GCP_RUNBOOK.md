@@ -554,7 +554,9 @@ applies to every deletion above.
 | `m4/processed/2026/` | the six files of M4-3 | `manifests/dataset_versions.jsonl` |
 | `m4/coverage_check_2026-12-11/` | a first check of how far the 2026 data of the 12 stations reached (20 objects); not used by M4 | its own `manifest.jsonl` |
 | `frozen/m3-20261019T213934Z/` | a copy of the M3 raw files, processed stages, manifests and metadata as they were when M3 was finished (98 objects), so a later rerun of an M3 store script cannot lose them | its own contents |
-| `mlflow-backup/` | the MLflow stores of M3 and of M4 (the registry that promotes `xgboost-v4`) | none (a backup copy) |
+| `m4/loadtest_2026-12-13/` | the load test: the 200 raw Locust files (`raw/`) and the service image used on the VM, saved with `docker save` | `reports/m4/storage_checks.md` |
+| `mlflow-backup/m3/`, `mlflow-backup/m4/` | the MLflow stores of M3, and of M4 just after the promotion decision | none (backup copies) |
+| `mlflow-backup/m4-final/`, `mlflow-backup/m4-release3/` | the M4 store again after the rollback drill, and after the v4 error analysis; `m4-release3/` is the newest | `reports/m4/storage_checks.md` |
 
 Two temporary holds protect `frozen/m3-…/` and `m4/snapshot_2026-12-11/`; they are released before the bucket is deleted at the end of the project, for example
 `gcloud storage objects update -r "gs://<BUCKET>/frozen/m3-20261019T213934Z/" --no-temporary-hold` and the same for `m4/snapshot_2026-12-11/`.
@@ -573,6 +575,7 @@ marked **laptop** run in Git Bash from the repository root; the others run in an
 | `<ZONE>` | `europe-west2-b` |
 | `<COMMIT>` | the pushed commit both VMs check out |
 | `<SERVICE_IP>` | the service VM's internal address (step L4) |
+| `<VM_USER>` | your user name on the VMs (the part before `@` in the SSH prompt) |
 | v4 bundle | `57899fe652a3858b70b0ce69d1d06ec416b84a264d4c681556cb78f0059c4beb` |
 | v3 bundle | `748e6c5fd9c070d87404b842e4cb9e143d8dcdbc297956cc656baa222525b3e6` |
 
@@ -619,7 +622,19 @@ sudo apt-get update && sudo apt-get install -y git python3 curl ca-certificates
 curl -fsSL https://get.docker.com | sudo sh && sudo usermod -aG docker $USER
 ```
 
-Log out and back in, then:
+Log out (`exit`) and connect again, then check that Docker works without `sudo`:
+
+```bash
+docker ps
+```
+
+It must print a header line. If it says `permission denied`, the new group has not taken effect: run the line below and try `docker ps` again.
+
+```bash
+sudo usermod -aG docker $USER && newgrp docker
+```
+
+Then:
 
 ```bash
 git clone https://github.com/Dazzmondo/dh-PM2.5-forecast.git && cd dh-PM2.5-forecast && git checkout <COMMIT>
@@ -748,30 +763,30 @@ On the **load-generator VM**:
 kill $(cat ~/records/vmstat.pid); docker exec loadgen pip freeze > ~/records/pip_freeze.txt && cp -r ~/records ~/loadgen
 ```
 
-On the **laptop**:
+On the **laptop** (the copy tool on Windows does not expand `~` on the VM, so the paths are given in full):
 
 ```bash
 mkdir -p reports/m4/loadtest processed_data/m4/loadtest
 ```
 
 ```bash
-gcloud compute scp --recurse pm25-service:~/service ./reports/m4/loadtest/ --zone=<ZONE> --project=<PROJECT_ID>
+gcloud compute scp --recurse pm25-service:/home/<VM_USER>/service ./reports/m4/loadtest/ --zone=<ZONE> --project=<PROJECT_ID>
 ```
 
 ```bash
-gcloud compute scp --recurse pm25-loadgen:~/loadgen ./reports/m4/loadtest/ --zone=<ZONE> --project=<PROJECT_ID>
+gcloud compute scp --recurse pm25-loadgen:/home/<VM_USER>/loadgen ./reports/m4/loadtest/ --zone=<ZONE> --project=<PROJECT_ID>
 ```
 
 ```bash
-gcloud compute scp --recurse pm25-service:~/dh-PM2.5-forecast/reports/m4/loadtest/vm ./reports/m4/loadtest/ --zone=<ZONE> --project=<PROJECT_ID>
+gcloud compute scp --recurse pm25-service:/home/<VM_USER>/dh-PM2.5-forecast/reports/m4/loadtest/vm ./reports/m4/loadtest/ --zone=<ZONE> --project=<PROJECT_ID>
 ```
 
 ```bash
-gcloud compute scp --recurse pm25-loadgen:~/dh-PM2.5-forecast/processed_data/m4/loadtest ./processed_data/m4/loadtest/ --zone=<ZONE> --project=<PROJECT_ID>
+gcloud compute scp --recurse pm25-loadgen:/home/<VM_USER>/dh-PM2.5-forecast/processed_data/m4/loadtest ./processed_data/m4/loadtest/ --zone=<ZONE> --project=<PROJECT_ID>
 ```
 
 ```bash
-gcloud compute scp pm25-service:~/pm25-service-image.tar.gz ./processed_data/m4/loadtest/ --zone=<ZONE> --project=<PROJECT_ID>
+gcloud compute scp pm25-service:/home/<VM_USER>/pm25-service-image.tar.gz ./processed_data/m4/loadtest/ --zone=<ZONE> --project=<PROJECT_ID>
 ```
 
 ```bash
