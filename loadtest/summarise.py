@@ -18,6 +18,7 @@ import sys
 from pathlib import Path
 
 import pandas as pd
+from matplotlib.ticker import FixedLocator, NullFormatter
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "src"))   # the project's plot style and colours
@@ -75,8 +76,9 @@ def plot(results: pd.DataFrame, path: Path) -> None:
                                  color=INK_SECONDARY, fontsize=9)
         axes[0][column].set_title(f"{KIND_LABELS[kind]}: p95 latency (ms, log scale)")
         axes[0][column].set_yscale("log")
-        for set_format in (axes[0][column].yaxis.set_major_formatter, axes[0][column].yaxis.set_minor_formatter):
-            set_format(lambda value, _: f"{value:g}")   # plain milliseconds, not powers of ten
+        axes[0][column].yaxis.set_major_locator(FixedLocator([5, 10, 20, 50, 100, 200, 500, 1000]))
+        axes[0][column].yaxis.set_major_formatter(lambda value, _: f"{value:g}")   # plain milliseconds, not powers of ten
+        axes[0][column].yaxis.set_minor_formatter(NullFormatter())
         axes[1][column].set_title(f"{KIND_LABELS[kind]}: throughput (requests/s)")
         axes[1][column].set_ylim(0, v4[v4["kind"] == kind]["throughput_rps"].max() * 1.1)   # room for the top marker
         axes[1][column].set_xlabel("concurrent users (log scale)")
