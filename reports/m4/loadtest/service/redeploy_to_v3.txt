@@ -1,0 +1,5 @@
+Serving xgboost-v3 (bundle 748e6c5fd9c0...) on http://<SERVICE_IP>:8000 after 3.8 s.
+
+real	0m4.395s
+user	0m0.314s
+sys	0m0.132s
