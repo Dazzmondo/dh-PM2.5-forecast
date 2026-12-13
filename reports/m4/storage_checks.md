@@ -47,3 +47,16 @@ The four objects under `models/xgboost/v3/` still carry their creation time of 2
 
 - The 18 snapshot data files were not hashed again afterwards. `store_m4_data.py` downloaded each one and compared it with the local file before uploading anything.
 - The `raw/`, `processed/`, `metadata/` and `frozen/` areas were not read again. Neither script writes to them.
+
+## Final backup after the load test (2026-12-13, UTC)
+
+Copied from the laptop with `gcloud storage cp --no-clobber`, then compared file by file (size and CRC32C) with the local copies. No holds.
+
+| Copy | Destination | Files | Bytes | Result |
+|---|---|---|---|---|
+| MLflow store `mlruns/m4/` | `mlflow-backup/m4-final/mlruns/` | 9 | 45,961,491 | all match |
+| Raw Locust results of the 50 runs | `m4/loadtest_2026-12-13/raw/` | 200 | 636,145 | all match |
+| Service image used on the VM (`docker save`, gzip) | `m4/loadtest_2026-12-13/pm25-service-image.tar.gz` | 1 | 127,328,090 | matches |
+
+The second MLflow copy was needed because the database changed after the first backup (`mlflow-backup/m4/`, 2026-12-11), during the rollback drill. The first
+backup was left as it is.
