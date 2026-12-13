@@ -60,3 +60,8 @@ Copied from the laptop with `gcloud storage cp --no-clobber`, then compared file
 
 The second MLflow copy was needed because the database changed after the first backup (`mlflow-backup/m4/`, 2026-12-11), during the rollback drill. The first
 backup was left as it is.
+
+## MLflow store after the v4 error analysis (2026-12-13, UTC)
+
+The analysis run changed the database, so the store was copied once more to `mlflow-backup/m4-release3/mlruns/` with `--no-clobber`: 26 files,
+46,316,623 bytes, all matching the local files in size and CRC32C. The two earlier copies (`mlflow-backup/m4/`, `mlflow-backup/m4-final/`) were left as they are.
