@@ -17,7 +17,7 @@ seen?
 [How it fits together](#how-it-fits-together) · [Serving and retraining](#serving-and-retraining) · [Performance](#performance) ·
 [Decisions and limitations](#design-decisions-and-limitations) · [Technologies](#technologies) · [Repository structure](#repository-structure) ·
 [Set up](#set-up) · [Reproduce the work](#reproduce-the-work) · [Where the results are](#where-the-results-are) ·
-[Documentation](#documentation) · [AI use](#ai-use) · [Resources](#resources) · [Data sources and licences](#data-sources-and-licences) ·
+[Documentation](#documentation) · [What I learned](#what-i-learned) · [AI use](#ai-use) · [Resources](#resources) · [Data sources and licences](#data-sources-and-licences) ·
 [Acknowledgements](#acknowledgements)
 
 ## Results
@@ -367,6 +367,16 @@ Locust, and an unattended one (`loadtest/run_tests.sh`) with repeats, a fixed-ra
 | [Runbook](docs/GCP_RUNBOOK.md) | the Google Cloud sessions, command by command |
 
 The milestone reports describe the project as it was when each was submitted.
+
+## What I learned
+
+| What I learned | What supports it |
+|---|---|
+| To distrust a design that has not been run | plans that passed several reviews still failed when run; rehearsals and known results found the faults |
+| The choice of loss and the evaluation design mattered far more than tuning | changing to absolute error gained 4.3%; tuning gained 0.48% |
+| More data doesn't automatically mean a much better model | a whole extra year changed MAE by only about 0.01 µg/m³ |
+| One measurement is not a result | five repeats gave 8 to 21% less capacity than the single first run |
+| Public data can't be taken at face value | sources label time differently, mark bad values with codes such as −999, report negative readings and have whole months missing |
 
 ## AI use
 
