@@ -139,6 +139,24 @@ The target was a 95th-percentile latency (p95) under 100 ms with no failures. Re
   100% the target was missed. Plan for no more than 90%.
 - **Results vary between sessions.** A first, single run on another pair of machines measured 8 to 21% more capacity than these medians.
 
+**Two machines behind a load balancer** (p95 under 100 ms, five repeats):
+
+| | One machine | Two machines |
+|---|---|---|
+| One station, requests/s | 1,760 | 3,507 |
+| 17 stations, requests/s | 445 | 922 |
+
+**Failover** (one of two machines, 817 requests/s for 3 minutes, five repeats; failed requests of about 147,000):
+
+| What happened to one machine | Connections kept open | New connection per request |
+|---|---|---|
+| Service killed, later restarted | 245 to 342 | 2,882 to 4,423 |
+| Model swapped, later swapped back | 272 to 314 | 5,756 to 6,204 |
+
+- **The second machine doubled capacity**, with no failed request in the capacity runs.
+- **A load balancer limits the disruption but does not remove it.** The health check removes a dead machine; a model swap is over before it
+  can protect clients. Draining a machine before a swap was not tested.
+
 ![p95 latency and throughput against concurrent users](docs/images/m4_loadtest_latency_throughput.png)
 
 Full tables and method: [M4, section 3](docs/M4.md).
