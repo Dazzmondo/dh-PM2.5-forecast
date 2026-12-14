@@ -1,0 +1,5 @@
+Bundle OK: xgboost-v4, bundle_sha256 57899fe652a3858b70b0ce69d1d06ec416b84a264d4c681556cb78f0059c4beb
+INFO:     Started server process [1]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
