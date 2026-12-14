@@ -1,7 +1,8 @@
 # Six-hour-ahead urban PM2.5 forecasting across Ireland and Europe
 
 Forecasts the **mean PM2.5 concentration of a 3-hour block, six hours ahead**, at urban air-quality monitoring stations, from the station's own
-recent readings. The project covers the whole path: data collection and versioning, preprocessing, model selection and tracking, a forecast
+recent readings. A forecast is issued when a 3-hour block (on the fixed UTC clock) ends; the target is the block that starts 3 hours later, which
+is 6 hours after the latest block used started. The project covers the whole path: data collection and versioning, preprocessing, model selection and tracking, a forecast
 service, load testing, and retraining with a promotion check.
 
 PM2.5 (particles under 2.5 micrometres) harms health, and a short-range forecast could support public warnings. This is a course project (SETU,
@@ -12,36 +13,149 @@ seen?
 
 ## Contents
 
-[Results](#results) · [How it fits together](#how-it-fits-together) · [Technologies](#technologies) · [Repository structure](#repository-structure) ·
-[Set up](#set-up) · [Reproduce the work](#reproduce-the-work) · [Documentation](#documentation) · [Data sources and licences](#data-sources-and-licences) ·
+[Results](#results) · [Data](#data) · [How the data are prepared](#how-the-data-are-prepared) · [Models](#models) ·
+[How it fits together](#how-it-fits-together) · [Serving and retraining](#serving-and-retraining) · [Performance](#performance) ·
+[Decisions and limitations](#design-decisions-and-limitations) · [Technologies](#technologies) · [Repository structure](#repository-structure) ·
+[Set up](#set-up) · [Reproduce the work](#reproduce-the-work) · [Where the results are](#where-the-results-are) ·
+[Documentation](#documentation) · [AI use](#ai-use) · [Resources](#resources) · [Data sources and licences](#data-sources-and-licences) ·
 [Acknowledgements](#acknowledgements)
 
 ## Results
 
-17 stations: 12 in nine cities are used to train and develop the model; 5 in Derry, London and Paris are held out as unseen cities. The model in
-use is an XGBoost regressor (**v4**, trained on 2018-2024). "Persistence" repeats the current block as the forecast. MAE is in µg/m³.
+The model in use is an XGBoost regressor, **v4**, trained on 2018-2024. "Persistence" repeats the current block as the forecast. MAE is the mean
+absolute error in µg/m³ (lower is better).
 
 | 2025 data, never used to make a choice | Rows | v4 MAE | Previous model (v3) | Persistence |
 |---|---|---|---|---|
 | Test (11 of the 12 training stations) | 25,944 | 3.027 | 3.038 | 3.699 |
 | Held-out stations (unseen cities) | 13,362 | 3.064 | 3.069 | 3.480 |
 
-The main weakness is high values: above 25 µg/m³ the model under-predicts by 15 µg/m³ on average. Details are in the
-[model card](docs/MODEL_CARD.md).
+The 2025 data were scored once after v3 was frozen, and compared again only after the decision to promote v4 had been recorded.
+
+- **Past measurements help, modestly.** v4 is about 18% better than persistence on the test year, and v3 beat persistence at every station.
+- **It carries over to unseen cities, with less gain:** about 12% better than persistence in Derry, London and Paris.
+- **The main weakness is high values.** Above 25 µg/m³ the model under-predicts by 15 µg/m³ on average and is worse than persistence. Winter and
+  evening forecasts are the hardest. The likely reason, not tested, is that pollution episodes depend on weather, which is not an input.
+
+## Data
+
+17 urban monitoring stations, hourly PM2.5, from three official open sources, 2018-2025 (86 raw files), plus 2026 (to 30 November) for retraining.
+
+| Source | Stations | Cities | Format and status |
+|---|---|---|---|
+| European Environment Agency | 7 | Athens (2), Copenhagen, Madrid (2), **Paris (2)** | Parquet, verified |
+| EPA Ireland (airquality.ie) | 6 | Cork, Dublin (2), Galway, Limerick, Waterford | CSV, not validated |
+| UK-AIR (Defra) | 4 | Belfast, **Derry**, **London (2)** | R data files |
+
+The five stations in **bold** cities are held out: they are never used for training or development. The Irish series start in 2022.
+
+| Split | Period and stations | Rows | Used for |
+|---|---|---|---|
+| Train | 2018-2023, 12 stations | 123,364 | fitting and cross-validation |
+| Development | 2024, same stations | 31,192 | every modelling choice |
+| Test | 2025, same stations | 25,944 | final evaluation |
+| Held-out test | 2025, five held-out stations | 13,362 | unseen cities |
+| 2026 | January to November, 12 stations | 29,527 | the retraining promotion check |
+
+Splits are by time and by city, not random: a random split would put neighbouring hours of one pollution episode on both sides.
+
+## How the data are prepared
+
+1. **One hourly table in UTC.** The sources label time differently (EEA on UTC+1, EPA at the end of the hour, UK-AIR in UTC). Values the EEA
+   flags as invalid become missing, and rows before 2018 are dropped.
+2. **A written rule for extreme values.** A value above 500 µg/m³ is kept only if it lasts and a nearby station confirms it. Seven values failed
+   and were set to missing. Small negative readings (instrument noise) are kept.
+3. **3-hour blocks** on the fixed UTC clock. A block needs at least 2 of its 3 hours. Nothing is imputed or interpolated.
+4. **Ten model inputs:** the current block and the three before it, the mean and standard deviation of the last eight blocks, and the sine and
+   cosine of the local hour and month. Station, city, country and coordinates are **not** inputs, so the model can be used in a new city.
+5. **No leakage:** inputs use only the current and earlier blocks, rows that cross a split boundary are excluded, and anything learned from data
+   (such as scalers) is fitted on training rows only.
+
+Exploratory analysis, on training and development data only, shaped these choices: most missing hours are in outages of a day or more (so no
+gap filling), the target is strongly skewed, there are daily and yearly cycles, and the station explains only about 15% of the variance.
+101 automated tests cover the aggregation, features, splits, rules and service.
+
+## Models
+
+Every model had to beat persistence. Development year 2024:
+
+| Model | What it is | MAE | RMSE | Better than persistence |
+|---|---|---|---|---|
+| Persistence | repeat the current block | 3.869 | 7.99 | baseline |
+| Rolling mean | average of the recent blocks | 3.853 | 7.28 | 0.4% |
+| Ridge | linear regression | 3.471 | 6.58 | 10% |
+| XGBoost, starting values | gradient-boosted trees | 3.152 | 6.26 | 19% |
+| **XGBoost, tuned (selected)** | the same, after a parameter search | **3.147** | **6.26** | **19%** |
+| GRU, tuned (3 seeds) | recurrent neural network on the eight blocks | 3.187 | 6.40 | 18% |
+
+The same time yesterday was also tried as a baseline and was worse than persistence.
+
+**Why XGBoost.** It was the most accurate, trains in seconds on a CPU, needs no scaling and handles thresholds and interactions such as a high
+reading on a winter evening. The GRU cost more to train and was not better. One model serves all stations, so it can forecast for a new city.
+
+**Tuning.** Random search and Bayesian search (TPE) on three time-ordered folds gave the same result. Tuning improved the folds by only 0.48%.
+The selected settings are a learning rate of 0.008, depth 6, 3,682 boosting rounds and an absolute-error objective.
+
+**What mattered more, and what did not help.** Changing the loss from squared to absolute error gained 4.3%, far more than tuning. A log-transformed
+target, extra or longer input windows and adding place (latitude, longitude, country) were not adopted.
 
 ## How it fits together
 
-```mermaid
-flowchart LR
-    A[EEA, EPA Ireland, UK-AIR] -->|download scripts| B[(GCS: raw files + manifest)]
-    B --> C[Clean, aggregate, features, splits, scalers]
-    C --> D[(GCS: versioned datasets and models)]
-    D --> E[Training and MLflow tracking]
-    E --> F[Model bundle, hash-checked]
-    F --> G[FastAPI service in Docker]
-    H[Retraining pipeline] -->|new data| D
-    H -->|candidate, promotion check, decision| E
-```
+![System architecture: sources, storage, processing, training, model bundle, deployment, service and retraining](docs/images/architecture.png)
+
+The deployed system is **one machine** running the service. A load balancer is set up only for load testing and is not part of the deployment.
+
+## Serving and retraining
+
+**The service** (FastAPI in Docker) has `/health`, `/model`, `/predict` and `/predict/batch` (up to 100 requests). A request gives a station and
+its last eight 3-hour means. Input that would give a plausible but wrong forecast is refused (gaps, wrong order, unknown station, missing time
+zone). The model is not built into the image: a **bundle** of model, settings and file hashes is mounted read-only and checked at start-up.
+The service gave exactly the same forecasts as the offline model on 31,192 rows.
+
+**Retraining.** One command ingests new data, checks that there is enough of it (12 months, 10 of 12 stations at least 75% complete), retrains,
+registers the candidate and compares it with the current model, then stops. A person records the decision with a reason.
+
+**The retraining experiment.** v4 added 2024 to the training years, with every setting unchanged (2024 had been the development year, so it is
+not newly collected data). On 2026, which neither model was trained on, MAE was 2.833 against 2.842 for v3 (persistence 3.432). The improvement
+is very small but consistent, all promotion checks passed, and v4 was promoted.
+
+**Deployment and rollback.** An MLflow registry marks the champion and previous versions, and the deployment step starts the matching bundle.
+Rollback took about 6 seconds on a laptop, during which the service is down.
+
+## Performance
+
+The target was a 95th-percentile latency (p95) under 100 ms with no failures. Real demand is one batch of 17 forecasts every 3 hours. One
+8-vCPU virtual machine ran the service and another generated the load. Medians of five repeats:
+
+| Worker processes | One station, requests/s | 17 stations, requests/s |
+|---|---|---|
+| 1 | 373 | 87 |
+| 2 | 669 | 170 |
+| 4 | 1,137 | 326 |
+| 8 | 1,635 | 476 |
+
+- **More worker processes scale one machine a long way:** prediction is CPU work, so each worker serves one request at a time.
+- **At a fixed request rate (open loop) the limit is lower.** At 90% of capacity every request was sent and median p95 stayed under 25 ms; at
+  100% the target was missed. Plan for no more than 90%.
+- **Results vary between sessions.** A first, single run on another pair of machines measured 8 to 21% more capacity than these medians.
+
+![p95 latency and throughput against concurrent users](docs/images/m4_loadtest_latency_throughput.png)
+
+Full tables and method: [M4, section 3](docs/M4.md).
+
+## Design decisions and limitations
+
+| Decision | Reason |
+|---|---|
+| Object storage with manifests, not a database | files are read in batches and never updated in place; every file is hashed |
+| Splits by time and by city | tests the future and unseen places |
+| Absolute-error objective | matches the metric and improved the model most |
+| No place inputs | they did not help, and the model can serve a new city |
+| Human decision before promotion | a change to the deployed model should have a reason on record |
+| Virtual machine and Docker, no Kubernetes | there is no demand to scale to |
+
+**Limitations.** One development year and one retraining; PM2.5 history is the only input; high values are poorly forecast; the Irish time
+convention was inferred from the data; no live monitoring, scheduled retraining, authentication or encryption of traffic.
 
 ## Technologies
 
@@ -179,8 +293,14 @@ curl -s http://localhost:8000/predict -H "Content-Type: application/json" -d '{"
 ### 5. Retraining experiment
 
 Retrains on 2018-2024 and checks the candidate against the current model on 2026, which neither was trained on. Besides step 1 it needs the v3
-model folder (`models/xgboost/v3/`, from the project's bucket) and the 2026 snapshot
-([runbook, M4-1](docs/GCP_RUNBOOK.md)). The commands below write to `trial/`, so the project's records of the real decision are kept:
+model folder and the 2026 snapshot. The model folder can be made from the committed bundle:
+
+```bash
+mkdir -p models/xgboost/v3 && cp bundles/xgboost_v3/model.json bundles/xgboost_v3/config.yaml models/xgboost/v3/
+```
+
+The snapshot
+([runbook, M4-1](docs/GCP_RUNBOOK.md)). In the commands below, `evaluate` and `decide` write to `trial/`, so the project's records of the real decision are kept:
 
 ```bash
 python src/m4_prepare_2026.py
@@ -191,6 +311,10 @@ python src/m4_error_analysis.py --no-tracking
 
 `evaluate` stops after its recommendation. The decision is a separate command, `python src/m4_pipeline.py decide promote --reason "<why>"`,
 run with the same options (`keep` instead of `promote` keeps the current model). The control run and the error analysis rewrite their own files in `reports/m4/`.
+
+The control run checks that the retraining code reproduces v3 **exactly**: it refits v3 and compares its 2024 predictions with the saved
+model's (tolerance 0.00001 µg/m³). On a fresh download it may report a difference, because the sources revise their data. The other
+commands do not depend on its result.
 
 ### 6. Deployment and rollback
 
@@ -215,6 +339,20 @@ The load tests run on Compute Engine virtual machines, described step by step in
 Locust, and an unattended one (`loadtest/run_tests.sh`) with repeats, a fixed-rate test with k6, a load balancer and failover.
 `loadtest/summarise.py` turns the raw results into the tables in `reports/m4/`.
 
+## Where the results are
+
+| File | What it holds | Written by |
+|---|---|---|
+| `reports/m3/run_summary.csv` | one row per experiment run: settings, scores, lineage | `src/export_runs.py` |
+| `reports/m3/hpo_trials.csv` | every parameter-search trial: values tried and score | `src/export_runs.py` |
+| `reports/final/` | final 2025 and held-out scores by station, for each model | `src/final_evaluation.py` |
+| `reports/eda/`, `reports/figures/` | exploratory tables and figures | `src/eda_*.py` |
+| `reports/m4/promotion_check.json`, `decision.json` | the promotion check of v4 and the recorded decision | `src/m4_pipeline.py` |
+| `reports/m4/comparison_2025/` | v3 against v4 on 2025 | `src/m4_pipeline.py` |
+| `reports/m4/registry_export.csv` | model registry versions and aliases | `src/m4_pipeline.py` |
+| `reports/m4/loadtest/`, `loadtest_repeat/` | load-test tables and records | `loadtest/summarise.py`, `run_tests.sh` |
+| `bundles/` | the two model bundles the service can load | training and retraining |
+
 ## Documentation
 
 | Document | What it covers |
@@ -229,6 +367,81 @@ Locust, and an unattended one (`loadtest/run_tests.sh`) with repeats, a fixed-ra
 | [Runbook](docs/GCP_RUNBOOK.md) | the Google Cloud sessions, command by command |
 
 The milestone reports describe the project as it was when each was submitted.
+
+## AI use
+
+Generative AI tools were used throughout this project. They wrote much of the code and text; I directed the work, made the decisions, and checked,
+challenged and often rejected or changed what they proposed. I am responsible for the content of the repository.
+
+### My role
+
+- **The design came from me:** the research questions, the target (a 3-hour mean six hours ahead), the cities, stations and data sources, the use of
+  Cloud Storage and Parquet, the split by time and by held-out city, the models to compare, the evaluation design and the compute plan.
+- **I set the working rules:** the AI was not to commit or push, edit a submitted report, or add files, tools or rules I had not approved, and it had
+  to propose changes and show evidence first. When it broke a rule or did not follow an instruction, I stopped it and had the work corrected.
+- **I guided it with the course:** sample code from the labs, principles from the lectures, the marking rubrics and the lecturers' feedback. I put
+  open questions to the lecturers myself.
+- **I did not rely on one opinion:** I put each tool's suggestions to the others, asked for disagreements and justifications, and decided myself.
+- **I ran the project:** every cloud session from my own accounts and terminal (quotas, budget alerts, creating and deleting the virtual machines),
+  the screenshots, the model promotion decision and every commit. I checked every line of the code.
+
+### Tools
+
+| Tool | Models | When | Access |
+|---|---|---|---|
+| Claude Code (Anthropic's coding agent) | Claude Sonnet 5.5 | from late in Milestone 1 | the repository and a terminal on my computer |
+| Claude Chat | Claude Sonnet 5 (Milestones 1 and 2), Sonnet 5.5 (Milestones 2 to 4), Opus 5.5 (Milestone 4) | all four milestones | no access to my computer or cloud account |
+| ChatGPT (OpenAI) | not recorded | design discussion and review | a chat window |
+
+### What the AI did
+
+| Sprint | What it did |
+|---|---|
+| 1: storage and splits | Claude Chat helped build most of the first storage, preprocessing and split scripts and documents. Claude Code joined near the end and completed and tested the download scripts. |
+| 2: exploratory analysis and pipelines | Claude Code turned my decisions into the analysis scripts and drafted documents. ChatGPT drew the pipeline diagram, which I corrected over several versions. |
+| 3: models and MLOps | Claude Code proposed code, experiment structure and search ranges, and ran the experiments. |
+| 4: serving and retraining | Claude Code wrote the service, retraining pipeline, deployment step, load-test scripts and error analysis. |
+
+Claude Code also supplied the commands for the cloud sessions, diagnosed errors, and drafted this README and the first draft of the final report.
+Claude Chat and ChatGPT were mainly used to challenge designs and to review work against the rubrics.
+
+### Where the AI was wrong, and what I did
+
+| Milestone | What the AI got wrong or proposed | What I did |
+|---|---|---|
+| 2 | Added bootstrap confidence intervals that the project did not justify | Judged them unnecessary complexity and had the code and documents restored |
+| 2 | Quoted licence terms in wording that did not match the source pages, and gave links that did not work | Checked them against the pages, supplied the page text and had them corrected |
+| 2 | Added a second requirements file | Had it removed: one file only |
+| 2 | Claimed a change between Milestones 1 and 2 that Milestone 1 already contained, and suggested rewriting Git history | Rejected both |
+| 2 | Kept advising a `.gitignore` change I had already refused, and did not follow an instruction because of its own concerns | Restated the rule: raise concerns, but I decide |
+| 3 | Planned the experiments as if the starting hyperparameters would stay fixed, and did not tell me the values or ranges it had chosen | Required tuning, and reviewed and recorded a justification for every value before freezing |
+| 3 | Left wrong numbers in the report after being asked to check them | Asked for repeated checks until they were found |
+| 3 | Built the profiling report around the GRU rather than the selected model, and let profiling data be overwritten without warning | Challenged it, and required a warning and a list before anything is lost |
+| 3 | Gave out-of-date cloud console guidance and prices | Corrected it against the live console and the billing records |
+| 4 | Claude Chat's first brief misstated the rule for extreme values and applied a split rule to the test set | Not adopted |
+| 4 | ChatGPT suggested the service share the training feature code, so the parity test would test nothing | Not adopted |
+| 4 | Added rules and hard stops without proposing them | Objected; each was kept, softened or removed after discussion |
+| 4 | Proposed changes from earlier milestones without justification, including a different operating system | Required continuity, or a written reason for each change |
+| 4 | First analysis of the 2026 gaps counted only missing rows | Questioned the data and required a station-by-station check |
+| 4 | The first load-test reset would have overstated throughput | Caught in a rehearsal and fixed |
+| 4 | Recommended a single load-test run | Accepted it first for early results and a view of the cost, then required five repeats, an open-loop test, a load balancer and failover |
+
+These are examples from the project's records, not a complete list.
+
+## Resources
+
+| Resource | Used for |
+|---|---|
+| [EEA Air Quality Download Service](https://eeadmz1-downloads-webapp.azurewebsites.net), [airquality.ie](https://airquality.ie/readings), [UK-AIR](https://uk-air.defra.gov.uk/) | the data (licences below) |
+| [Python](https://www.python.org/), [pandas](https://pandas.pydata.org/), [NumPy](https://numpy.org/), [Apache Arrow](https://arrow.apache.org/), [rdata](https://github.com/vnmabus/rdata) | processing and file formats |
+| [scikit-learn](https://scikit-learn.org/), [XGBoost](https://xgboost.readthedocs.io/), [PyTorch](https://pytorch.org/), [Optuna](https://optuna.org/) | models and parameter search |
+| [MLflow](https://mlflow.org/) | experiment tracking and model registry |
+| [FastAPI](https://fastapi.tiangolo.com/), [Uvicorn](https://uvicorn.dev/), [Docker](https://www.docker.com/) | the forecast service |
+| [Google Cloud Storage](https://cloud.google.com/storage), [Compute Engine](https://cloud.google.com/compute), [Cloud Load Balancing](https://cloud.google.com/load-balancing) | storage, virtual machines and the load-balancer test |
+| [Locust](https://locust.io/), [k6](https://k6.io/), [pytest](https://docs.pytest.org/) | load tests and unit tests |
+| [Matplotlib](https://matplotlib.org/) | figures |
+
+Exact versions are in [`requirements.txt`](requirements.txt).
 
 ## Data sources and licences
 
@@ -246,5 +459,4 @@ credentials are stored in the code. No open-source licence is granted for the co
 
 ## Acknowledgements
 
-Thanks to the three data providers and to the module's lecturer for feedback on the milestones. AI tools (Claude Code, Claude Chat and ChatGPT)
-were used throughout; how, and where they were wrong, is set out in the "AI Usage Disclosure" section of the final report.
+Thanks to the three data providers and to the module's lecturers for their feedback on the milestones.
