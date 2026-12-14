@@ -401,7 +401,7 @@ challenged and often rejected or changed what they proposed. I am responsible fo
 |---|---|---|---|
 | Claude Code (Anthropic's coding agent) | Claude Sonnet 5.5 | from late in Milestone 1 | the repository and a terminal on my computer |
 | Claude Chat | Claude Sonnet 5 (Milestones 1 and 2), Sonnet 5.5 (Milestones 2 to 4), Opus 5.5 (Milestone 4) | all four milestones | no access to my computer or cloud account |
-| ChatGPT (OpenAI) | not recorded | design discussion and review | a chat window |
+| ChatGPT (OpenAI) | the free public version at the time | all four milestones, for design discussion and review | a chat window |
 
 ### What the AI did
 
