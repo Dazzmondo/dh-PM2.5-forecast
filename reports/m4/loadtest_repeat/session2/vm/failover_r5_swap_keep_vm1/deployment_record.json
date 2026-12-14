@@ -1,0 +1,20 @@
+{
+  "resolved": {
+    "source": "bundle hash given on the command line"
+  },
+  "deployed": {
+    "deployed_utc": "2026-12-14T22:52:07Z",
+    "container": "pm25-service",
+    "image": "pm25-service",
+    "image_id": "sha256:6963aa7b021ab5262d9b5d47b261774581f3e03bc190388910dc5c5583ecbdcf",
+    "workers": 8,
+    "xgb_nthread": 1,
+    "port": 8000,
+    "published_on": "other address",
+    "bundle_folder": "bundles/xgboost_v4",
+    "model_version": "xgboost-v4",
+    "bundle_sha256": "57899fe652a3858b70b0ce69d1d06ec416b84a264d4c681556cb78f0059c4beb",
+    "seconds_to_ready": 7.32,
+    "git_commit": "f2918744f12e7ea5d8ee32597d0cde274b981cd9"
+  }
+}

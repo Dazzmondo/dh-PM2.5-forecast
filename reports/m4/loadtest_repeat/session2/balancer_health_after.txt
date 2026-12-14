@@ -1,0 +1,18 @@
+2026-12-14T23:18:09Z
+---
+backend: https://www.googleapis.com/compute/v1/projects/darragh-dh-pm25-forecast/zones/europe-west2-c/instanceGroups/pm25-group
+status:
+  healthStatus:
+  - forwardingRule: https://www.googleapis.com/compute/v1/projects/darragh-dh-pm25-forecast/regions/europe-west2/forwardingRules/pm25-lb
+    forwardingRuleIp: <BALANCER_IP>
+    healthState: HEALTHY
+    instance: https://www.googleapis.com/compute/v1/projects/darragh-dh-pm25-forecast/zones/europe-west2-c/instances/pm25-service2
+    ipAddress: <SERVICE2_IP>
+    port: 80
+  - forwardingRule: https://www.googleapis.com/compute/v1/projects/darragh-dh-pm25-forecast/regions/europe-west2/forwardingRules/pm25-lb
+    forwardingRuleIp: <BALANCER_IP>
+    healthState: HEALTHY
+    instance: https://www.googleapis.com/compute/v1/projects/darragh-dh-pm25-forecast/zones/europe-west2-c/instances/pm25-service
+    ipAddress: <SERVICE1_IP>
+    port: 80
+  kind: compute#backendServiceGroupHealth

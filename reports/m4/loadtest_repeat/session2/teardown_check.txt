@@ -1,0 +1,26 @@
+2026-12-14T23:45:22Z
+--- instances
+Listed 0 items.
+--- disks
+Listed 0 items.
+--- forwarding-rules
+Listed 0 items.
+--- backend-services
+Listed 0 items.
+--- health-checks
+Listed 0 items.
+--- instance-groups unmanaged
+Listed 0 items.
+--- addresses
+Listed 0 items.
+--- firewall-rules
+
+To show all fields of the firewall, please show in JSON format: --format=json
+To show all fields in table format, please see the examples in --help.
+
+--- all firewall rule names (the four default ones remain)
+default-allow-icmp
+default-allow-internal
+default-allow-rdp
+default-allow-ssh
+2026-12-14T23:45:53Z

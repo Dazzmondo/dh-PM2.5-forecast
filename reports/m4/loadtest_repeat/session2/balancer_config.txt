@@ -1,0 +1,101 @@
+2026-12-14T23:40:22Z
+--- instances
+NAME           STATUS   ZONE            MACHINE_TYPE   CPU_PLATFORM   CREATION_TIMESTAMP
+pm25-loadgen   RUNNING  europe-west2-c  n1-standard-8  Intel Skylake  2026-12-14T08:40:50.296-08:00
+pm25-service   RUNNING  europe-west2-c  n1-standard-8  Intel Skylake  2026-12-14T08:40:00.492-08:00
+pm25-service2  RUNNING  europe-west2-c  n1-standard-8  Intel Skylake  2026-12-14T08:40:30.710-08:00
+--- forwarding rule
+IPAddress: <BALANCER_IP>
+IPProtocol: TCP
+backendService: https://www.googleapis.com/compute/v1/projects/darragh-dh-pm25-forecast/regions/europe-west2/backendServices/pm25-backend
+creationTimestamp: '2026-12-14T08:56:33.798-08:00'
+description: ''
+fingerprint: y08WhPn9E34=
+id: '3319337586241937710'
+kind: compute#forwardingRule
+labelFingerprint: 42WmSpB8rSM=
+loadBalancingScheme: INTERNAL
+name: pm25-lb
+network: https://www.googleapis.com/compute/v1/projects/darragh-dh-pm25-forecast/global/networks/default
+networkTier: PREMIUM
+ports:
+- '8000'
+region: https://www.googleapis.com/compute/v1/projects/darragh-dh-pm25-forecast/regions/europe-west2
+selfLink: https://www.googleapis.com/compute/v1/projects/darragh-dh-pm25-forecast/regions/europe-west2/forwardingRules/pm25-lb
+selfLinkWithId: https://www.googleapis.com/compute/v1/projects/darragh-dh-pm25-forecast/regions/europe-west2/forwardingRules/3319337586241937710
+subnetwork: https://www.googleapis.com/compute/v1/projects/darragh-dh-pm25-forecast/regions/europe-west2/subnetworks/default
+--- backend service
+backends:
+- balancingMode: CONNECTION
+  group: https://www.googleapis.com/compute/v1/projects/darragh-dh-pm25-forecast/zones/europe-west2-c/instanceGroups/pm25-group
+connectionDraining:
+  drainingTimeoutSec: 0
+creationTimestamp: '2026-12-14T08:55:43.560-08:00'
+description: ''
+fingerprint: r1_1gGHXL6A=
+healthChecks:
+- https://www.googleapis.com/compute/v1/projects/darragh-dh-pm25-forecast/regions/europe-west2/healthChecks/pm25-health
+id: '3796686831409275232'
+kind: compute#backendService
+loadBalancingScheme: INTERNAL
+name: pm25-backend
+protocol: TCP
+region: https://www.googleapis.com/compute/v1/projects/darragh-dh-pm25-forecast/regions/europe-west2
+selfLink: https://www.googleapis.com/compute/v1/projects/darragh-dh-pm25-forecast/regions/europe-west2/backendServices/pm25-backend
+sessionAffinity: NONE
+timeoutSec: 30
+--- health check
+checkIntervalSec: 5
+creationTimestamp: '2026-12-14T08:55:08.616-08:00'
+healthyThreshold: 2
+httpHealthCheck:
+  port: 8000
+  portSpecification: USE_FIXED_PORT
+  proxyHeader: NONE
+  requestPath: /health
+id: '317661891701612931'
+kind: compute#healthCheck
+name: pm25-health
+region: https://www.googleapis.com/compute/v1/projects/darragh-dh-pm25-forecast/regions/europe-west2
+selfLink: https://www.googleapis.com/compute/v1/projects/darragh-dh-pm25-forecast/regions/europe-west2/healthChecks/pm25-health
+timeoutSec: 5
+type: HTTP
+unhealthyThreshold: 2
+--- instance group
+creationTimestamp: '2026-12-14T08:53:04.573-08:00'
+description: ''
+fingerprint: 42WmSpB8rSM=
+id: '6030379432341774367'
+isManaged: No
+kind: compute#instanceGroup
+name: pm25-group
+network: https://www.googleapis.com/compute/v1/projects/darragh-dh-pm25-forecast/global/networks/default
+selfLink: https://www.googleapis.com/compute/v1/projects/darragh-dh-pm25-forecast/zones/europe-west2-c/instanceGroups/pm25-group
+size: 2
+subnetwork: https://www.googleapis.com/compute/v1/projects/darragh-dh-pm25-forecast/regions/europe-west2/subnetworks/default
+zone: https://www.googleapis.com/compute/v1/projects/darragh-dh-pm25-forecast/zones/europe-west2-c
+NAME           STATUS
+pm25-service   RUNNING
+pm25-service2  RUNNING
+--- firewall rule
+allowed:
+- IPProtocol: tcp
+  ports:
+  - '8000'
+creationTimestamp: '2026-12-14T08:52:44.017-08:00'
+description: ''
+direction: INGRESS
+disabled: false
+id: '5868659980773466164'
+kind: compute#firewall
+logConfig:
+  enable: false
+name: pm25-allow-health
+network: https://www.googleapis.com/compute/v1/projects/darragh-dh-pm25-forecast/global/networks/default
+priority: 1000
+selfLink: https://www.googleapis.com/compute/v1/projects/darragh-dh-pm25-forecast/global/firewalls/pm25-allow-health
+sourceRanges:
+- 35.191.0.0/16
+- 130.211.0.0/22
+targetTags:
+- pm25-backend
