@@ -13,12 +13,30 @@ seen?
 
 ## Contents
 
-[Results](#results) · [Data](#data) · [How the data are prepared](#how-the-data-are-prepared) · [Models](#models) ·
+[Objectives](#objectives) · [Results](#results) · [Data](#data) · [How the data are prepared](#how-the-data-are-prepared) · [Models](#models) ·
 [How it fits together](#how-it-fits-together) · [Serving and retraining](#serving-and-retraining) · [Performance](#performance) ·
 [Decisions and limitations](#design-decisions-and-limitations) · [Technologies](#technologies) · [Repository structure](#repository-structure) ·
 [Set up](#set-up) · [Reproduce the work](#reproduce-the-work) · [Where the results are](#where-the-results-are) ·
 [Documentation](#documentation) · [What I learned](#what-i-learned) · [AI use](#ai-use) · [Resources](#resources) · [Data sources and licences](#data-sources-and-licences) ·
 [Acknowledgements](#acknowledgements)
+
+## Objectives
+
+| Objective | Outcome |
+|---|---|
+| Forecast the 3-hour mean PM2.5 six hours ahead better than persistence | Met: 18% better on 2025 |
+| Show whether the model works in cities it has never seen | Met: 12% better, a smaller gain |
+| Forecast high-pollution episodes usefully | Not met: worse than persistence above 25 µg/m³ |
+| Store raw and processed data in the cloud, with every version traceable | Met |
+| Prevent data leakage in time and between cities | Met |
+| Build a repeatable pipeline from download to model-ready splits | Met, though a new download is not byte-identical |
+| Compare persistence, linear regression, XGBoost and a GRU | Met: Ridge was the linear model |
+| Record every experiment so any model can be traced to its data | Met, though records on deleted cloud machines survive only as exported tables |
+| Serve forecasts through a validated API with p95 under 100 ms | Met |
+| Measure how the service scales and behaves when a machine fails | Met in tests; the deployment is one machine |
+| Retrain on new data and promote only on evidence, with rollback | Met: run by hand |
+| Improve the model by retraining on extended data | Partly: about 0.3%, no clear change in unseen cities |
+| Let someone else reproduce the results from the repository | Partly: the project bucket is private and the sources change |
 
 ## Results
 
