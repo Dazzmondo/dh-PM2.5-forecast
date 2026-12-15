@@ -13,12 +13,228 @@ seen?
 
 ## Contents
 
-[Objectives](#objectives) · [Results](#results) · [Data](#data) · [How the data are prepared](#how-the-data-are-prepared) · [Models](#models) ·
-[How it fits together](#how-it-fits-together) · [Serving and retraining](#serving-and-retraining) · [Performance](#performance) ·
-[Decisions and limitations](#design-decisions-and-limitations) · [Technologies](#technologies) · [Repository structure](#repository-structure) ·
-[Set up](#set-up) · [Reproduce the work](#reproduce-the-work) · [Where the results are](#where-the-results-are) ·
-[Documentation](#documentation) · [What I learned](#what-i-learned) · [AI use](#ai-use) · [Resources](#resources) · [Data sources and licences](#data-sources-and-licences) ·
-[Acknowledgements](#acknowledgements)
+[Technologies](#technologies) · [Architecture](#architecture) · [Features](#features) · [Project structure](#project-structure) · [Data](#data) ·
+[How the data are prepared](#how-the-data-are-prepared) · [Models](#models) · [Design decisions](#design-decisions) · [Serving and retraining](#serving-and-retraining) · [Objectives](#objectives) ·
+[Results](#results) · [Performance](#performance) · [Limitations](#limitations) · [Future improvements](#future-improvements) · [Set up](#set-up) ·
+[Reproduce the work](#reproduce-the-work) · [Troubleshooting](#troubleshooting) · [Where the results are](#where-the-results-are) · [Documentation](#documentation) · [What I learned](#what-i-learned) ·
+[AI use](#ai-use) · [Resources](#resources) · [Data sources and licences](#data-sources-and-licences) · [Acknowledgements](#acknowledgements)
+
+## Technologies
+
+| Technology | Purpose |
+|---|---|
+| Python 3.14.2 | all pipeline, training, service and load-test code |
+| pandas, NumPy, PyArrow | cleaning, aggregation, features and Parquet files |
+| rdata | reading the UK-AIR R data files |
+| Google Cloud Storage | raw files, processed datasets, models and their manifests |
+| Google Compute Engine | CPU and GPU benchmark, load tests |
+| Google internal passthrough load balancer | load-balancer and failover tests |
+| scikit-learn | Ridge regression |
+| XGBoost | the selected model |
+| PyTorch | the GRU comparison and its profiling |
+| Optuna | random and TPE parameter search |
+| MLflow | experiment tracking and the model registry |
+| FastAPI, Uvicorn | the forecast service |
+| Docker | the training and service images |
+| Locust, k6 | closed-loop and fixed-rate load tests |
+| Matplotlib | figures |
+| pytest | 101 automated tests |
+
+Exact versions are in [`requirements.txt`](requirements.txt).
+
+## Architecture
+
+```text
+EEA · EPA Ireland · UK-AIR
+      │  download scripts
+      ▼
+Cloud Storage: raw/           unchanged files and a SHA-256 manifest
+      │
+      ▼
+Processing                    hourly UTC → 3-hour blocks → features → splits and scalers
+      │
+      ▼
+Cloud Storage: processed/     versioned datasets
+      │
+      ▼
+Training and MLflow           baselines, Ridge, XGBoost, GRU
+      │
+      ▼
+Model bundle                  model, settings and file hashes; champion and previous
+      │
+      ▼
+Deployment step               registry → bundle → container, with rollback
+      │
+      ▼
+FastAPI service in Docker     /health, /model, /predict, /predict/batch
+      ▲
+      │  promoted model
+Retraining pipeline           new data → retrain → check → recorded human decision
+```
+
+![System architecture: sources, storage, processing, training, model bundle, deployment, service and retraining](docs/images/architecture.png)
+
+The deployed system is **one machine** running the service. A load balancer is set up only for load testing and is not part of the deployment.
+
+## Features
+
+- **Forecast API** for one station or up to 100 requests, with an interactive page at `/docs`.
+- **Strict input checks:** anything that would give a plausible but wrong forecast is refused.
+- **Hashed model bundles,** verified when the service starts.
+- **Versioned data:** every raw file and dataset is recorded with its SHA-256 in a manifest.
+- **Leakage controls** across time and between cities, with tests.
+- **Tracked experiments:** each model can be traced to its data, code and settings.
+- **Guarded retraining:** a trigger, a promotion check and a recorded human decision.
+- **Deployment and rollback** in one command each.
+
+## Project structure
+
+```text
+dh-PM2.5-forecast/
+├── Dockerfile              training image (CPU or GPU)
+├── Dockerfile.serving      service image
+├── requirements.txt        every dependency, pinned
+├── metadata/
+│   └── station_reference.csv   the station table: the single source of station facts
+├── src/                    download, cleaning, features, splits, analysis,
+│                           training, evaluation, retraining and deployment
+├── serving/
+│   ├── app.py              the API and its input checks
+│   ├── features.py         the service's own feature code
+│   └── bundle.py           bundle loading and hash checks
+├── bundles/                the committed models, v3 and v4
+├── configs/                one YAML file per training experiment
+├── loadtest/               Locust, k6, the unattended test script and the summaries
+├── tests/                  pytest tests on made-up data
+├── reports/                result tables, figures and records written by the scripts
+└── docs/                   milestone reports, model card, runbook and images
+```
+
+`raw_data/`, `processed_data/`, `models/` and `mlruns/` are generated locally and are not committed.
+
+## Data
+
+17 urban monitoring stations, hourly PM2.5, from three official open sources, 2018-2025 (86 raw files), plus 2026 (to 30 November) for retraining.
+
+| Source | Stations | Cities | Format and status |
+|---|---|---|---|
+| European Environment Agency | 7 | Athens (2), Copenhagen, Madrid (2), **Paris (2)** | Parquet, verified |
+| EPA Ireland (airquality.ie) | 6 | Cork, Dublin (2), Galway, Limerick, Waterford | CSV, not validated |
+| UK-AIR (Defra) | 4 | Belfast, **Derry**, **London (2)** | R data files |
+
+The five stations in **bold** cities are held out: they are never used for training or development. The Irish series start in 2022.
+
+| Split | Period and stations | Rows | Used for |
+|---|---|---|---|
+| Train | 2018-2023, 12 stations | 123,364 | fitting and cross-validation |
+| Development | 2024, same stations | 31,192 | every modelling choice |
+| Test | 2025, same stations | 25,944 | final evaluation |
+| Held-out test | 2025, five held-out stations | 13,362 | unseen cities |
+| 2026 | January to November, 12 stations | 29,527 | the retraining promotion check |
+
+## How the data are prepared
+
+1. **One hourly table in UTC.** The sources label time differently (EEA on UTC+1, EPA at the end of the hour, UK-AIR in UTC). Values the EEA
+   flags as invalid become missing, and rows before 2018 are dropped.
+2. **A written rule for extreme values.** A value above 500 µg/m³ is kept only if it lasts and a nearby station confirms it. Seven values failed
+   and were set to missing. Small negative readings (instrument noise) are kept.
+3. **3-hour blocks** on the fixed UTC clock. A block needs at least 2 of its 3 hours. Nothing is imputed or interpolated.
+4. **Ten model inputs:** the current block and the three before it, the mean and standard deviation of the last eight blocks, and the sine and
+   cosine of the local hour and month. Station, city, country and coordinates are **not** inputs, so the model can be used in a new city.
+5. **No leakage:** inputs use only the current and earlier blocks, rows that cross a split boundary are excluded, and anything learned from data
+   (such as scalers) is fitted on training rows only.
+
+Exploratory analysis, on training and development data only (apart from a count of missing hours over all stations and years), shaped these choices: most missing hours are in outages of a day or more (so no
+gap filling), the target is strongly skewed, there are daily and yearly cycles, and the station explains only about 15% of the variance.
+101 automated tests cover the aggregation, features, splits, rules and service.
+
+## Models
+
+Every model had to beat persistence. Development year 2024:
+
+| Model | What it is | MAE | RMSE | Better than persistence |
+|---|---|---|---|---|
+| Persistence | repeat the current block | 3.869 | 7.99 | baseline |
+| Rolling mean | average of the recent blocks | 3.853 | 7.28 | 0.4% |
+| Ridge | linear regression | 3.471 | 6.58 | 10% |
+| XGBoost, starting values | gradient-boosted trees | 3.152 | 6.26 | 19% |
+| **XGBoost, tuned (selected)** | the same, after a parameter search | **3.147** | **6.26** | **19%** |
+| GRU, tuned (3 seeds) | recurrent neural network on the eight blocks | 3.187 | 6.40 | 18% |
+
+The same time yesterday was also tried as a baseline and was worse than persistence.
+
+**Tuning.** Random search and Bayesian search (TPE) on three time-ordered folds gave the same result. Tuning improved the folds by only 0.48%.
+The selected settings are a learning rate of 0.008, depth 6, 3,682 boosting rounds and an absolute-error objective.
+
+**What did not help.** A log-transformed target, extra or longer input windows and adding place (latitude, longitude, country) were not adopted.
+
+### Model card summary
+
+The full card, with per-station results and reproduction steps, is [docs/MODEL_CARD.md](docs/MODEL_CARD.md).
+
+| Field | Content |
+|---|---|
+| Model | XGBoost 3.4.1 regressor, absolute-error objective, 3,682 rounds, seed 1. v4 is in use; v3 was the previous model |
+| Output | Mean PM2.5 (µg/m³) of the 3-hour block starting six hours after the current block; a point forecast |
+| Inputs | Current block, three lags, 8-block mean and standard deviation, sine and cosine of local hour and month; no place inputs |
+| Training data | v4: 154,574 rows, 12 stations, 2018-2024 (Irish from 2022); v3: 123,364 rows, 2018-2023 |
+| Intended use | A course experiment on forecasting and on transfer to unseen cities |
+| Excluded uses | Health, regulatory, warning or operational decisions; other horizons, pollutants or averaging periods; unlike settings without a new evaluation |
+| v4 MAE (persistence) | 2025 test 3.027 (3.699); unseen cities 3.064 (3.480); 2026 check 2.833 (3.432) |
+| Limitations | Under-predicts values above 25 µg/m³ by 15.0 on average and loses to persistence there; no weather inputs or uncertainty; short, unvalidated Irish record |
+| Ethics | Public data, no personal data; a low forecast could mislead, so persistence is shown beside it in evaluation |
+| Releases | v3 tuned and frozen 15 November 2026; v4 retrained and promoted 11 December 2026 |
+
+## Design decisions
+
+### Why object storage and not a database?
+The data are historical files, read in batches and never updated in place. A database, BigQuery or a feature store would add set-up without adding
+capability: the 3-hour table has 319,000 rows and loads in pandas in seconds. Processed layers are Parquet, which is typed, compressed and columnar.
+
+### Why split by time and by city?
+A random split would put neighbouring hours of one pollution episode on both sides. Splitting by year tests the future, and holding out whole
+cities tests places the model has never seen. Two stations in one city share episodes, so the city is held out, not the station.
+
+### Why XGBoost?
+It was the most accurate, trains in seconds on a CPU, needs no scaling and handles thresholds and interactions such as a high reading on a winter
+evening. The GRU cost more to train and was not better. One model serves all stations, so it can forecast for a new city.
+
+### Why an absolute-error objective?
+It matches the metric. Changing to it gained 4.3%, far more than the 0.48% from tuning.
+
+### Why no place inputs?
+Latitude, longitude and country did not help in leave-one-city-out tests, and without them the model can be used in a new city.
+
+### Why a CPU and not a GPU?
+For the selected model a GPU saved about 9 seconds per fit with no gain in accuracy, and obtaining one took about four hours of refused requests.
+
+### Why does the service have its own feature code?
+If training and serving shared one function, a parity test would compare it with itself. With two implementations the test means something: on
+31,192 rows they gave the same forecasts.
+
+### Why does a person decide the promotion?
+A change to the deployed model should have a reason on record, and one retraining a year does not justify a scheduler that promotes by itself.
+
+### Why a mounted bundle, a virtual machine and no Kubernetes?
+A new model needs no image rebuild, and rolling back is a restart on the previous bundle. The real demand is one batch every 3 hours, so there is
+nothing for Kubernetes or autoscaling to scale to.
+
+## Serving and retraining
+
+**The service** (FastAPI in Docker) has `/health`, `/model`, `/predict` and `/predict/batch` (up to 100 requests). A request gives a station and
+its last eight 3-hour means. Input that would give a plausible but wrong forecast is refused (gaps, wrong order, unknown station, missing time
+zone). The model is not built into the image: a **bundle** of model, settings and file hashes is mounted read-only and checked at start-up.
+The service gave exactly the same forecasts as the offline model on 31,192 rows.
+
+**Retraining.** One command ingests new data, checks that there is enough of it (12 months, 10 of 12 stations at least 75% complete), retrains,
+registers the candidate and compares it with the current model, then stops. A person records the decision with a reason.
+
+**The retraining experiment.** v4 added 2024 to the training years, with every setting unchanged (2024 had been the development year, so it is
+not newly collected data). On 2026, which neither model was trained on, MAE was 2.833 against 2.842 for v3 (persistence 3.432). The improvement
+is very small but consistent, all promotion checks passed, and v4 was promoted.
+
+**Deployment and rollback.** An MLflow registry marks the champion and previous versions, and the deployment step starts the matching bundle.
+Rollback took about 6 seconds on a laptop, during which the service is down.
 
 ## Objectives
 
@@ -54,108 +270,6 @@ The 2025 data were scored once after v3 was frozen, and compared again only afte
 - **It carries over to unseen cities, with less gain:** about 12% better than persistence in Derry, London and Paris.
 - **The main weakness is high values.** Above 25 µg/m³ the model under-predicts by 15 µg/m³ on average and is worse than persistence. Winter and
   evening forecasts are the hardest. The likely reason, not tested, is that pollution episodes depend on weather, which is not an input.
-
-## Data
-
-17 urban monitoring stations, hourly PM2.5, from three official open sources, 2018-2025 (86 raw files), plus 2026 (to 30 November) for retraining.
-
-| Source | Stations | Cities | Format and status |
-|---|---|---|---|
-| European Environment Agency | 7 | Athens (2), Copenhagen, Madrid (2), **Paris (2)** | Parquet, verified |
-| EPA Ireland (airquality.ie) | 6 | Cork, Dublin (2), Galway, Limerick, Waterford | CSV, not validated |
-| UK-AIR (Defra) | 4 | Belfast, **Derry**, **London (2)** | R data files |
-
-The five stations in **bold** cities are held out: they are never used for training or development. The Irish series start in 2022.
-
-| Split | Period and stations | Rows | Used for |
-|---|---|---|---|
-| Train | 2018-2023, 12 stations | 123,364 | fitting and cross-validation |
-| Development | 2024, same stations | 31,192 | every modelling choice |
-| Test | 2025, same stations | 25,944 | final evaluation |
-| Held-out test | 2025, five held-out stations | 13,362 | unseen cities |
-| 2026 | January to November, 12 stations | 29,527 | the retraining promotion check |
-
-Splits are by time and by city, not random: a random split would put neighbouring hours of one pollution episode on both sides.
-
-## How the data are prepared
-
-1. **One hourly table in UTC.** The sources label time differently (EEA on UTC+1, EPA at the end of the hour, UK-AIR in UTC). Values the EEA
-   flags as invalid become missing, and rows before 2018 are dropped.
-2. **A written rule for extreme values.** A value above 500 µg/m³ is kept only if it lasts and a nearby station confirms it. Seven values failed
-   and were set to missing. Small negative readings (instrument noise) are kept.
-3. **3-hour blocks** on the fixed UTC clock. A block needs at least 2 of its 3 hours. Nothing is imputed or interpolated.
-4. **Ten model inputs:** the current block and the three before it, the mean and standard deviation of the last eight blocks, and the sine and
-   cosine of the local hour and month. Station, city, country and coordinates are **not** inputs, so the model can be used in a new city.
-5. **No leakage:** inputs use only the current and earlier blocks, rows that cross a split boundary are excluded, and anything learned from data
-   (such as scalers) is fitted on training rows only.
-
-Exploratory analysis, on training and development data only (apart from a count of missing hours over all stations and years), shaped these choices: most missing hours are in outages of a day or more (so no
-gap filling), the target is strongly skewed, there are daily and yearly cycles, and the station explains only about 15% of the variance.
-101 automated tests cover the aggregation, features, splits, rules and service.
-
-## Models
-
-Every model had to beat persistence. Development year 2024:
-
-| Model | What it is | MAE | RMSE | Better than persistence |
-|---|---|---|---|---|
-| Persistence | repeat the current block | 3.869 | 7.99 | baseline |
-| Rolling mean | average of the recent blocks | 3.853 | 7.28 | 0.4% |
-| Ridge | linear regression | 3.471 | 6.58 | 10% |
-| XGBoost, starting values | gradient-boosted trees | 3.152 | 6.26 | 19% |
-| **XGBoost, tuned (selected)** | the same, after a parameter search | **3.147** | **6.26** | **19%** |
-| GRU, tuned (3 seeds) | recurrent neural network on the eight blocks | 3.187 | 6.40 | 18% |
-
-The same time yesterday was also tried as a baseline and was worse than persistence.
-
-**Why XGBoost.** It was the most accurate, trains in seconds on a CPU, needs no scaling and handles thresholds and interactions such as a high
-reading on a winter evening. The GRU cost more to train and was not better. One model serves all stations, so it can forecast for a new city.
-
-**Tuning.** Random search and Bayesian search (TPE) on three time-ordered folds gave the same result. Tuning improved the folds by only 0.48%.
-The selected settings are a learning rate of 0.008, depth 6, 3,682 boosting rounds and an absolute-error objective.
-
-**What mattered more, and what did not help.** Changing the loss from squared to absolute error gained 4.3%, far more than tuning. A log-transformed
-target, extra or longer input windows and adding place (latitude, longitude, country) were not adopted.
-
-### Model card summary
-
-The full card, with per-station results and reproduction steps, is [docs/MODEL_CARD.md](docs/MODEL_CARD.md).
-
-| Field | Content |
-|---|---|
-| Model | XGBoost 3.4.1 regressor, absolute-error objective, 3,682 rounds, seed 1. v4 is in use; v3 was the previous model |
-| Output | Mean PM2.5 (µg/m³) of the 3-hour block starting six hours after the current block; a point forecast |
-| Inputs | Current block, three lags, 8-block mean and standard deviation, sine and cosine of local hour and month; no place inputs |
-| Training data | v4: 154,574 rows, 12 stations, 2018-2024 (Irish from 2022); v3: 123,364 rows, 2018-2023 |
-| Intended use | A course experiment on forecasting and on transfer to unseen cities |
-| Excluded uses | Health, regulatory, warning or operational decisions; other horizons, pollutants or averaging periods; unlike settings without a new evaluation |
-| v4 MAE (persistence) | 2025 test 3.027 (3.699); unseen cities 3.064 (3.480); 2026 check 2.833 (3.432) |
-| Limitations | Under-predicts values above 25 µg/m³ by 15.0 on average and loses to persistence there; no weather inputs or uncertainty; short, unvalidated Irish record |
-| Ethics | Public data, no personal data; a low forecast could mislead, so persistence is shown beside it in evaluation |
-| Releases | v3 tuned and frozen 15 November 2026; v4 retrained and promoted 11 December 2026 |
-
-## How it fits together
-
-![System architecture: sources, storage, processing, training, model bundle, deployment, service and retraining](docs/images/architecture.png)
-
-The deployed system is **one machine** running the service. A load balancer is set up only for load testing and is not part of the deployment.
-
-## Serving and retraining
-
-**The service** (FastAPI in Docker) has `/health`, `/model`, `/predict` and `/predict/batch` (up to 100 requests). A request gives a station and
-its last eight 3-hour means. Input that would give a plausible but wrong forecast is refused (gaps, wrong order, unknown station, missing time
-zone). The model is not built into the image: a **bundle** of model, settings and file hashes is mounted read-only and checked at start-up.
-The service gave exactly the same forecasts as the offline model on 31,192 rows.
-
-**Retraining.** One command ingests new data, checks that there is enough of it (12 months, 10 of 12 stations at least 75% complete), retrains,
-registers the candidate and compares it with the current model, then stops. A person records the decision with a reason.
-
-**The retraining experiment.** v4 added 2024 to the training years, with every setting unchanged (2024 had been the development year, so it is
-not newly collected data). On 2026, which neither model was trained on, MAE was 2.833 against 2.842 for v3 (persistence 3.432). The improvement
-is very small but consistent, all promotion checks passed, and v4 was promoted.
-
-**Deployment and rollback.** An MLflow registry marks the champion and previous versions, and the deployment step starts the matching bundle.
-Rollback took about 6 seconds on a laptop, during which the service is down.
 
 ## Performance
 
@@ -196,42 +310,24 @@ The target was a 95th-percentile latency (p95) under 100 ms with no failures. Re
 
 Full tables and method: [M4, section 3](docs/M4.md).
 
-## Design decisions and limitations
+## Limitations
 
-| Decision | Reason |
-|---|---|
-| Object storage with manifests, not a database | files are read in batches and never updated in place; every file is hashed |
-| Splits by time and by city | tests the future and unseen places |
-| Absolute-error objective | matches the metric and improved the model most |
-| No place inputs | they did not help, and the model can serve a new city |
-| Human decision before promotion | a change to the deployed model should have a reason on record |
-| Virtual machine and Docker, no Kubernetes | there is no demand to scale to |
+- One development year and one retraining.
+- PM2.5 history is the only input, so high values are poorly forecast.
+- The Irish time convention was inferred from the data.
+- No live monitoring or scheduled retraining.
+- No authentication or encryption of traffic on the service.
+- The deployment is one machine.
 
-**Limitations.** One development year and one retraining; PM2.5 history is the only input; high values are poorly forecast; the Irish time
-convention was inferred from the data; no live monitoring, scheduled retraining, authentication or encryption of traffic.
+## Future improvements
 
-## Technologies
-
-Python 3.14.2 · pandas, NumPy, PyArrow (Parquet) · scikit-learn (Ridge), XGBoost, PyTorch (GRU), Optuna · MLflow (tracking and model registry) ·
-FastAPI and Uvicorn · Docker · Google Cloud Storage and Compute Engine · Locust and k6 (load testing) · pytest.
-
-## Repository structure
-
-| Path | Contents |
-|---|---|
-| `src/` | data pipeline, evidence and analysis scripts, training, evaluation, retraining and deployment |
-| `serving/`, `Dockerfile.serving` | the forecast service and its image |
-| `bundles/` | the two committed model bundles (v3, v4) |
-| `configs/` | one YAML file per training experiment |
-| `loadtest/` | load generators and the scripts that run and summarise the tests |
-| `tests/` | pytest tests on made-up data |
-| `metadata/station_reference.csv` | the station table: the single source of station facts |
-| `reports/` | result tables and records written by the scripts |
-| `docs/` | milestone reports, model card, runbook and images |
-| `Dockerfile` | the training image (CPU or GPU) |
-| `requirements.txt` | every dependency, pinned |
-
-`raw_data/`, `processed_data/`, `models/` and `mlruns/` are generated locally and are not committed.
+- Add weather and neighbouring-station inputs, and judge them on the peaks.
+- Forecast quantiles as well as a single value.
+- Re-tune when data is added.
+- Repeat the 2026 comparison on verified data.
+- Monitor live error as labels arrive, and let it trigger retraining.
+- Schedule the pipeline while keeping the human decision.
+- If availability matters, run two instances behind a load balancer and test whether draining one before a model change helps.
 
 ## Set up
 
@@ -392,6 +488,19 @@ The load tests run on Compute Engine virtual machines, described step by step in
 Locust, and an unattended one (`loadtest/run_tests.sh`) with repeats, a fixed-rate test with k6, a load balancer and failover.
 `loadtest/summarise.py` turns the raw results into the tables in `reports/m4/`.
 
+## Troubleshooting
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| `No module named pytest` or other missing packages | the virtual environment is not active | activate `.venv`, then `pip install -r requirements.txt` |
+| In Git Bash, a container cannot find its files, or a `/health` path is rewritten | Git Bash converts paths starting with `/` | `export MSYS_NO_PATHCONV=1`, or run the command in PowerShell |
+| PowerShell refuses to run `gcloud` | script execution is blocked for `gcloud.ps1` | call `gcloud.cmd` |
+| `BUNDLE CHECK FAILED` when the service starts | the bundle folder is not mounted, or a file differs from its hash | mount a folder from `bundles/`; restore it with `git checkout` |
+| `STOPPED: no bundle with hash ...` | the registry names a model that is not in `bundles/` | deploy by hash with `--bundle-sha256` |
+| The control run reports a difference | a fresh download differs because the sources revise their data | expected; the other commands do not depend on it |
+| Docker permission denied on a new virtual machine | the user is not yet in the `docker` group | `sudo usermod -aG docker $USER && newgrp docker` |
+| `ZONE_RESOURCE_POOL_EXHAUSTED` | the zone has no free machines of that type | use another zone |
+
 ## Where the results are
 
 | File | What it holds | Written by |
@@ -504,42 +613,52 @@ These are examples from the project's records, not a complete list.
 | [Locust](https://locust.io/), [k6](https://k6.io/), [pytest](https://docs.pytest.org/) | load tests and unit tests |
 | [Matplotlib](https://matplotlib.org/) | figures |
 
-Exact versions are in [`requirements.txt`](requirements.txt).
-
 ### Further reading
 
 Background reading on the choices made in this project, much of it from the module's reading lists.
 
-| Reading | What it relates to here |
-|---|---|
-| [Rules of Machine Learning](https://developers.google.com/machine-learning/guides/rules-of-ml/) (Google) | training-serving skew and the parity tests |
-| [Machine Learning in Production, ch. 10: Deploying a Model](https://mlip-cmu.github.io/book/10-deploying-a-model.html) | the forecast service |
-| [Server workers](https://fastapi.tiangolo.com/deployment/server-workers/) (FastAPI) | scaling by worker processes |
-| [Course example: a model served on Hugging Face](https://huggingface.co/spaces/Grosy/dh-infra-titanic-demo) | a lab example of serving a model |
-| [Service Level Objectives](https://sre.google/sre-book/service-level-objectives/) (Google SRE) | the p95 latency target |
-| [Load test types](https://grafana.com/docs/k6/latest/testing-guides/test-types/) (Grafana k6) | the design of the load tests |
-| [Little's law on its 50th anniversary](https://projectproduction.org/journal/reprint-littles-law-as-viewed-on-its-50th-anniversary/) | the check applied to the load-test results |
-| [Model inference on GKE](https://docs.cloud.google.com/kubernetes-engine/docs/concepts/machine-learning/inference) | the Kubernetes option that was not built |
-| [Containers on Compute Engine](https://docs.cloud.google.com/compute/docs/containers/deploying-containers) | running the service with Docker on a virtual machine |
-| [Cloud Storage buckets](https://docs.cloud.google.com/storage/docs/buckets) | the storage design |
-| [Why choose Parquet](https://motherduck.com/learn/why-choose-parquet-table-file-format/) (MotherDuck) | the file format of the processed data |
-| [Deep Learning Tuning Playbook](https://developers.google.com/machine-learning/guides/deep-learning-tuning-playbook) (Google) | parameter search |
-| [What is overfitting?](https://aws.amazon.com/what-is/overfitting/) (AWS) | the diagnosis of the starting models |
-| [PyTorch profiler](https://docs.pytorch.org/docs/2.15/profiler.html) | profiling the GRU |
-| [MLOps: continuous delivery and automation pipelines](https://docs.cloud.google.com/architecture/mlops-continuous-delivery-and-automation-pipelines-in-machine-learning) (Google Cloud) | the retraining pipeline and its level of automation |
-| [MLflow Model Registry](https://mlflow.org/docs/latest/ml/model-registry) | champion and previous versions |
-| [Data distribution shifts and monitoring](https://huyenchip.com/2022/02/07/data-distribution-shifts-and-monitoring.html) (Chip Huyen) | the monitoring that a next iteration needs |
-| [Hidden technical debt in machine learning systems](https://proceedings.neurips.cc/paper/2015/file/86df7dcfd896fcaf2674f757a2463eba-Paper.pdf) | why the model is a small part of the system |
-| [The ML Test Score](https://research.google/pubs/pub46555/) | testing and production readiness |
-| [Model Cards for Model Reporting](https://arxiv.org/abs/1810.03993) | the model card |
-| [WHO global air quality guidelines](https://www.who.int/publications/i/item/9789240034228) | why PM2.5 matters for health |
-| [Forecasting: Principles and Practice](https://otexts.com/fpp3/) (Hyndman and Athanasopoulos) | the persistence baseline, time-ordered folds and bootstrap intervals |
-| [Common pitfalls](https://scikit-learn.org/stable/common_pitfalls.html) (scikit-learn) | avoiding data leakage |
-| [XGBoost: A Scalable Tree Boosting System](https://arxiv.org/abs/1603.02754) | the selected model |
-| [Learning phrase representations using RNN encoder-decoder](https://arxiv.org/abs/1406.1078) | the paper that introduced the GRU |
-| [Optuna: A Next-generation Hyperparameter Optimization Framework](https://arxiv.org/abs/1907.10902) | the TPE searches |
-| [Health checks](https://cloud.google.com/load-balancing/docs/health-check-concepts) (Google Cloud) | how the balancer detects a failed machine |
-| [Connection draining](https://cloud.google.com/load-balancing/docs/enabling-connection-draining) (Google Cloud) | the untested step for model swaps |
+**Forecasting and data**
+
+- [WHO global air quality guidelines](https://www.who.int/publications/i/item/9789240034228): why PM2.5 matters for health
+- [Forecasting: Principles and Practice](https://otexts.com/fpp3/) (Hyndman and Athanasopoulos): the persistence baseline, time-ordered folds and bootstrap intervals
+- [Common pitfalls](https://scikit-learn.org/stable/common_pitfalls.html) (scikit-learn): avoiding data leakage
+- [Cloud Storage buckets](https://docs.cloud.google.com/storage/docs/buckets): the storage design
+- [Why choose Parquet](https://motherduck.com/learn/why-choose-parquet-table-file-format/) (MotherDuck): the file format of the processed data
+
+**Models and training**
+
+- [XGBoost: A Scalable Tree Boosting System](https://arxiv.org/abs/1603.02754): the selected model
+- [Learning phrase representations using RNN encoder-decoder](https://arxiv.org/abs/1406.1078): the paper that introduced the GRU
+- [Optuna: A Next-generation Hyperparameter Optimization Framework](https://arxiv.org/abs/1907.10902): the TPE searches
+- [Deep Learning Tuning Playbook](https://developers.google.com/machine-learning/guides/deep-learning-tuning-playbook) (Google): parameter search
+- [What is overfitting?](https://aws.amazon.com/what-is/overfitting/) (AWS): the diagnosis of the starting models
+- [PyTorch profiler](https://docs.pytorch.org/docs/2.15/profiler.html): profiling the GRU
+- [Model Cards for Model Reporting](https://arxiv.org/abs/1810.03993): the model card
+
+**Serving and performance**
+
+- [Rules of Machine Learning](https://developers.google.com/machine-learning/guides/rules-of-ml/) (Google): training-serving skew and the parity tests
+- [Machine Learning in Production, ch. 10: Deploying a Model](https://mlip-cmu.github.io/book/10-deploying-a-model.html): the forecast service
+- [Server workers](https://fastapi.tiangolo.com/deployment/server-workers/) (FastAPI): scaling by worker processes
+- [Course example: a model served on Hugging Face](https://huggingface.co/spaces/Grosy/dh-infra-titanic-demo): a lab example of serving a model
+- [Service Level Objectives](https://sre.google/sre-book/service-level-objectives/) (Google SRE): the p95 latency target
+- [Load test types](https://grafana.com/docs/k6/latest/testing-guides/test-types/) (Grafana k6): the design of the load tests
+- [Little's law on its 50th anniversary](https://projectproduction.org/journal/reprint-littles-law-as-viewed-on-its-50th-anniversary/): the check applied to the load-test results
+
+**Cloud and infrastructure**
+
+- [Model inference on GKE](https://docs.cloud.google.com/kubernetes-engine/docs/concepts/machine-learning/inference): the Kubernetes option that was not built
+- [Containers on Compute Engine](https://docs.cloud.google.com/compute/docs/containers/deploying-containers): running the service with Docker on a virtual machine
+- [Health checks](https://cloud.google.com/load-balancing/docs/health-check-concepts) (Google Cloud): how the balancer detects a failed machine
+- [Connection draining](https://cloud.google.com/load-balancing/docs/enabling-connection-draining) (Google Cloud): the untested step for model swaps
+
+**Lifecycle and operations**
+
+- [MLOps: continuous delivery and automation pipelines](https://docs.cloud.google.com/architecture/mlops-continuous-delivery-and-automation-pipelines-in-machine-learning) (Google Cloud): the retraining pipeline and its level of automation
+- [MLflow Model Registry](https://mlflow.org/docs/latest/ml/model-registry): champion and previous versions
+- [Data distribution shifts and monitoring](https://huyenchip.com/2022/02/07/data-distribution-shifts-and-monitoring.html) (Chip Huyen): the monitoring that a next iteration needs
+- [Hidden technical debt in machine learning systems](https://proceedings.neurips.cc/paper/2015/file/86df7dcfd896fcaf2674f757a2463eba-Paper.pdf): why the model is a small part of the system
+- [The ML Test Score](https://research.google/pubs/pub46555/): testing and production readiness
 
 ## Data sources and licences
 
