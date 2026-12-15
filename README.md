@@ -214,6 +214,7 @@ Rollback took about 6 seconds on a laptop, during which the service is down.
 |---|---|
 | Forecast the 3-hour mean PM2.5 six hours ahead better than persistence | Met: 18% better on 2025 |
 | Show whether the model works in cities it has never seen | Met: 12% better, a smaller gain |
+| Test whether geographic diversity in training helps generalisation | Partly: place inputs did not help, except slightly in Ireland |
 | Forecast high-pollution episodes usefully | Not met: worse than persistence above 25 µg/m³ |
 | Store raw and processed data in the cloud, with every version traceable | Met |
 | Prevent data leakage in time and between cities | Met |
