@@ -225,7 +225,7 @@ Rollback took about 6 seconds on a laptop, during which the service is down.
 | Measure how the service scales and behaves when a machine fails | Met in tests; the deployment is one machine |
 | Retrain on new data and promote only on evidence, with rollback | Met: run by hand |
 | Improve the model by retraining on extended data | Partly: about 0.3%, no clear change in unseen cities |
-| Let someone else reproduce the results from the repository | Partly: the project bucket is private and the sources change |
+| Let someone else reproduce the results from the repository | Partly: exact data on request; a rebuild differs slightly |
 
 ## Results
 
@@ -345,7 +345,7 @@ from a laptop with 4 cores (i7-8565U).
 | Data pipeline, analysis, training | the public downloads (step 1) |
 | Retraining experiment | the v3 model folder and the 2026 snapshot (step 5) |
 
-The project's bucket is private. A new download is **not byte-identical** to the data used here, because the sources revise and add values, so
+The project's bucket is private; read-only access can be granted to assessors on request. A new download is **not byte-identical** to the data used here, because the sources revise and add values, so
 counts and scores can differ slightly.
 
 ### 1. Data pipeline
@@ -446,7 +446,7 @@ The model folder can be made from the committed bundle:
 mkdir -p models/xgboost/v3 && cp bundles/xgboost_v3/model.json bundles/xgboost_v3/config.yaml models/xgboost/v3/
 ```
 
-The snapshot is in the project's private bucket, so rebuild it from the sources:
+The snapshot is in the project's private bucket (read access on request), so rebuild it from the sources:
 
 ```bash
 python src/download_ukair.py --years 2026 --exclude-held-out --out raw_data_m4/snapshot_2026-12-11
