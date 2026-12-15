@@ -99,6 +99,23 @@ The selected settings are a learning rate of 0.008, depth 6, 3,682 boosting roun
 **What mattered more, and what did not help.** Changing the loss from squared to absolute error gained 4.3%, far more than tuning. A log-transformed
 target, extra or longer input windows and adding place (latitude, longitude, country) were not adopted.
 
+### Model card summary
+
+The full card, with per-station results and reproduction steps, is [docs/MODEL_CARD.md](docs/MODEL_CARD.md).
+
+| Field | Content |
+|---|---|
+| Model | XGBoost 3.4.1 regressor, absolute-error objective, 3,682 rounds, seed 1. v4 is in use; v3 was the previous model |
+| Output | Mean PM2.5 (µg/m³) of the 3-hour block starting six hours after the current block; a point forecast |
+| Inputs | Current block, three lags, 8-block mean and standard deviation, sine and cosine of local hour and month; no place inputs |
+| Training data | v4: 154,574 rows, 12 stations, 2018-2024 (Irish from 2022); v3: 123,364 rows, 2018-2023 |
+| Intended use | A course experiment on forecasting and on transfer to unseen cities |
+| Excluded uses | Health, regulatory, warning or operational decisions; other horizons, pollutants or averaging periods; unlike settings without a new evaluation |
+| v4 MAE (persistence) | 2025 test 3.027 (3.699); unseen cities 3.064 (3.480); 2026 check 2.833 (3.432) |
+| Limitations | Under-predicts values above 25 µg/m³ by 15.0 on average and loses to persistence there; no weather inputs or uncertainty; short, unvalidated Irish record |
+| Ethics | Public data, no personal data; a low forecast could mislead, so persistence is shown beside it in evaluation |
+| Releases | v3 tuned and frozen 15 November 2026; v4 retrained and promoted 11 December 2026 |
+
 ## How it fits together
 
 ![System architecture: sources, storage, processing, training, model bundle, deployment, service and retraining](docs/images/architecture.png)
@@ -135,8 +152,8 @@ The target was a 95th-percentile latency (p95) under 100 ms with no failures. Re
 | 8 | 1,635 | 476 |
 
 - **More worker processes scale one machine a long way:** prediction is CPU work, so each worker serves one request at a time.
-- **At a fixed request rate (open loop) the limit is lower.** At 90% of capacity every request was sent and median p95 stayed under 25 ms; at
-  100% the target was missed. Plan for no more than 90%.
+- **At a fixed request rate (open loop) the limit is lower.** At 90% of capacity every request was sent and median p95 stayed under 25 ms,
+  although one single-station repeat reached 125 ms; at 100% the target was missed. Plan for no more than 90%.
 - **Results vary between sessions.** A first, single run on another pair of machines measured 8 to 21% more capacity than these medians.
 
 **Two machines behind a load balancer** (p95 under 100 ms, five repeats):
@@ -154,8 +171,8 @@ The target was a 95th-percentile latency (p95) under 100 ms with no failures. Re
 | Model swapped, later swapped back | 272 to 314 | 5,756 to 6,204 |
 
 - **The second machine doubled capacity**, with no failed request in the capacity runs.
-- **A load balancer limits the disruption but does not remove it.** The health check removes a dead machine; a model swap is over before it
-  can protect clients. Draining a machine before a swap was not tested.
+- **A load balancer limits the disruption but does not remove it.** The health check removes a dead machine, but it registered a model swap
+  in only 6 of 10 runs. Whether draining a machine before a swap would help was not tested.
 
 ![p95 latency and throughput against concurrent users](docs/images/m4_loadtest_latency_throughput.png)
 
