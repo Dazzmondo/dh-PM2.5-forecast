@@ -793,7 +793,7 @@ gcloud compute scp pm25-service:/home/<VM_USER>/pm25-service-image.tar.gz ./proc
 sha256sum processed_data/m4/loadtest/pm25-service-image.tar.gz; cat reports/m4/loadtest/service/image_tar_sha256.txt
 ```
 
-The two hashes must match. Then build the tables and the figure:
+The two hashes must match. Then build the tables and the figure (`docs/images/m4_loadtest_single_run.png`):
 
 ```bash
 python loadtest/summarise.py

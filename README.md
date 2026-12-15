@@ -71,7 +71,7 @@ Splits are by time and by city, not random: a random split would put neighbourin
 5. **No leakage:** inputs use only the current and earlier blocks, rows that cross a split boundary are excluded, and anything learned from data
    (such as scalers) is fitted on training rows only.
 
-Exploratory analysis, on training and development data only, shaped these choices: most missing hours are in outages of a day or more (so no
+Exploratory analysis, on training and development data only (apart from a count of missing hours over all stations and years), shaped these choices: most missing hours are in outages of a day or more (so no
 gap filling), the target is strongly skewed, there are daily and yearly cycles, and the station explains only about 15% of the variance.
 101 automated tests cover the aggregation, features, splits, rules and service.
 
@@ -154,7 +154,7 @@ The target was a 95th-percentile latency (p95) under 100 ms with no failures. Re
 - **More worker processes scale one machine a long way:** prediction is CPU work, so each worker serves one request at a time.
 - **At a fixed request rate (open loop) the limit is lower.** At 90% of capacity every request was sent and median p95 stayed under 25 ms,
   although one single-station repeat reached 125 ms; at 100% the target was missed. Plan for no more than 90%.
-- **Results vary between sessions.** A first, single run on another pair of machines measured 8 to 21% more capacity than these medians.
+- **Results vary between sessions.** These medians are 8 to 21% below a first, single run on another pair of machines.
 
 **Two machines behind a load balancer** (p95 under 100 ms, five repeats):
 
@@ -171,8 +171,8 @@ The target was a 95th-percentile latency (p95) under 100 ms with no failures. Re
 | Model swapped, later swapped back | 272 to 314 | 5,756 to 6,204 |
 
 - **The second machine doubled capacity**, with no failed request in the capacity runs.
-- **A load balancer limits the disruption but does not remove it.** The health check removes a dead machine, but it registered a model swap
-  in only 6 of 10 runs. Whether draining a machine before a swap would help was not tested.
+- **A load balancer limits the disruption but does not remove it.** The health check removes a dead machine, but a log of its state,
+  read about every 8 s, showed a model swap in only 6 of 10 runs. Whether draining a machine before a swap would help was not tested.
 
 ![p95 latency and throughput against concurrent users](docs/images/m4_loadtest_latency_throughput.png)
 
@@ -334,8 +334,8 @@ model folder and the 2026 snapshot. The model folder can be made from the commit
 mkdir -p models/xgboost/v3 && cp bundles/xgboost_v3/model.json bundles/xgboost_v3/config.yaml models/xgboost/v3/
 ```
 
-The snapshot
-([runbook, M4-1](docs/GCP_RUNBOOK.md)). In the commands below, `evaluate` and `decide` write to `trial/`, so the project's records of the real decision are kept:
+The snapshot is described in the
+[runbook, M4-1](docs/GCP_RUNBOOK.md). In the commands below, `evaluate` and `decide` write to `trial/`, so the project's records of the real decision are kept:
 
 ```bash
 python src/m4_prepare_2026.py
@@ -454,7 +454,7 @@ Claude Chat and ChatGPT were mainly used to challenge designs and to review work
 
 | Milestone | What the AI got wrong or proposed | What I did |
 |---|---|---|
-| 2 | Added bootstrap confidence intervals that the project did not justify | Judged them unnecessary complexity and had the code and documents restored |
+| 2 | Added bootstrap confidence intervals that the project did not justify | Judged them unnecessary complexity for that analysis and had the code and documents restored. The later decision to promote v4 depended on an interval, so a bootstrap was used there |
 | 2 | Quoted licence terms in wording that did not match the source pages, and gave links that did not work | Checked them against the pages, supplied the page text and had them corrected |
 | 2 | Added a second requirements file | Had it removed: one file only |
 | 2 | Claimed a change between Milestones 1 and 2 that Milestone 1 already contained, and suggested rewriting Git history | Rejected both |

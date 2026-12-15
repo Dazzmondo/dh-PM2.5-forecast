@@ -37,7 +37,7 @@
 - **Purpose.** A course experiment on whether a learned model can forecast urban PM2.5 six hours ahead better than carrying the current
   value forward, and whether such a model works in cities it was not trained on. The intended setting of the project is an urban
   air-quality network that issues forecasts; the model is **not** used for any real warning.
-- **Serving.** Since Milestone 4 the model is served by a small web API in a container (`serving/`), load tested on virtual machines, alone and as a pair behind a load balancer
+- **Serving.** Since Milestone 4 the model is served by a small web API in a container (`serving/`), load tested on virtual machines, alone and as a pair behind a load balancer (a test setup, not part of the deployment)
   (`docs/M4.md`, sections 2 and 3). The service has no authentication and is not exposed publicly; serving it does not change the intended use.
 - **Intended users.** Students and reviewers of the course project, and anyone studying the experiment and its code.
 - **Appropriate use.** Reproducing and extending the experiment; comparing other models against the same rows (the 31,192 development

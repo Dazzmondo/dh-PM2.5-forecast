@@ -1,7 +1,7 @@
 """
 Combine the Locust output of the load test into the tables and the figure for the report.
 
-USAGE:  python loadtest/summarise.py [raw_folder] [--out reports/m4/loadtest] [--figure docs/images/m4_loadtest_latency_throughput.png]
+USAGE:  python loadtest/summarise.py [raw_folder] [--out reports/m4/loadtest] [--figure docs/images/m4_loadtest_single_run.png]
         raw_folder (default processed_data/m4/loadtest) holds one <model>_w<workers>_<kind>_u<users>_stats.csv per run.
 
 OUTPUT: results.csv    one row per run: requests, failures, throughput, latency percentiles, the Little's law ratio
@@ -239,11 +239,14 @@ def main():
     parser.add_argument("raw", nargs="?", default=None)
     parser.add_argument("--repeats", action="store_true", help="summarise the repeated runs of run_tests.sh")
     parser.add_argument("--out", default=None)
-    parser.add_argument("--figure", default=str(REPO_ROOT / "docs" / "images" / "m4_loadtest_latency_throughput.png"))
+    parser.add_argument("--figure", default=None)
     args = parser.parse_args()
     folder = "loadtest_repeat" if args.repeats else "loadtest"
     args.raw = args.raw or str(REPO_ROOT / "processed_data" / "m4" / folder)
     args.out = args.out or str(REPO_ROOT / "reports" / "m4" / folder)
+    # separate names, so a single-run summary cannot overwrite the figure of the repeated runs, which the documents show
+    name = "m4_loadtest_latency_throughput.png" if args.repeats else "m4_loadtest_single_run.png"
+    args.figure = args.figure or str(REPO_ROOT / "docs" / "images" / name)
     if args.repeats:
         repeats(Path(args.raw), Path(args.out), Path(args.figure))
         return
