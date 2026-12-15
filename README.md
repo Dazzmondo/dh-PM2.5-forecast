@@ -44,34 +44,6 @@ Exact versions are in [`requirements.txt`](requirements.txt).
 
 ## Architecture
 
-```text
-EEA · EPA Ireland · UK-AIR
-      │  download scripts
-      ▼
-Cloud Storage: raw/           unchanged files and a SHA-256 manifest
-      │
-      ▼
-Processing                    hourly UTC → 3-hour blocks → features → splits and scalers
-      │
-      ▼
-Cloud Storage: processed/     versioned datasets
-      │
-      ▼
-Training and MLflow           baselines, Ridge, XGBoost, GRU
-      │
-      ▼
-Model bundle                  model, settings and file hashes; champion and previous
-      │
-      ▼
-Deployment step               registry → bundle → container, with rollback
-      │
-      ▼
-FastAPI service in Docker     /health, /model, /predict, /predict/batch
-      ▲
-      │  promoted model
-Retraining pipeline           new data → retrain → check → recorded human decision
-```
-
 ![System architecture: sources, storage, processing, training, model bundle, deployment, service and retraining](docs/images/architecture.png)
 
 The deployed system is **one machine** running the service. A load balancer is set up only for load testing and is not part of the deployment.
@@ -340,7 +312,7 @@ cd dh-PM2.5-forecast
 python -m venv .venv
 source .venv/Scripts/activate        # Git Bash on Windows. Linux and macOS: source .venv/bin/activate
 pip install -r requirements.txt
-python -m pytest tests -q
+python -m pytest tests -q            # expected: 101 passed
 ```
 
 In PowerShell, activate with `.\.venv\Scripts\Activate.ps1`. All commands below run from the repository root.
@@ -359,6 +331,10 @@ PowerShell: `$env:GCP_PROJECT_ID="..."` and `$env:GCS_BUCKET_NAME="..."`.
 container cannot find its files.
 
 ## Reproduce the work
+
+The commands are written for bash: Git Bash on Windows, or a Linux or macOS shell. In PowerShell, use `$env:NAME="value"` instead of
+`export NAME=value`, join lines that end in `\`, and run the `for` loop, the `curl` request and the `mkdir ... && cp` line in Git Bash. Times are
+from a laptop with 4 cores (i7-8565U).
 
 ### What works from a clone
 
@@ -406,7 +382,19 @@ export DATASET_RUN_ID=20261019T213934Z
 python src/train.py --config configs/xgboost_tuned_v1.yaml --save-model
 ```
 
-Expected on the project's data: selection-fold MAE 3.339 and 2024 MAE 3.147 (persistence 3.869). `DATASET_RUN_ID` is recorded with the run.
+Expected on the project's data: selection-fold MAE 3.339 and 2024 MAE 3.147 (persistence 3.869). `DATASET_RUN_ID` is recorded with the run. Training takes about 6 minutes. `--save-model` saves to the next free folder, so on a fresh clone it
+is `models/xgboost/v1` (the project's own copy is `v3`).
+
+**Final scores on 2025 and the held-out cities.** Run this once, on a model that will not be changed afterwards:
+
+```bash
+python src/final_evaluation.py --model-dir models/xgboost/v1 --confirm-freeze
+```
+
+Expected on the project's data: 2025 test MAE 3.038 (persistence 3.699) and held-out cities MAE 3.069 (persistence 3.480), saved to
+`reports/final/`. A second run on the same folder is refused.
+
+To browse the experiments, run `mlflow ui --backend-store-uri sqlite:///mlruns/mlflow.db` and open the address it prints.
 
 In the training container:
 
@@ -437,41 +425,62 @@ curl -s http://localhost:8000/predict -H "Content-Type: application/json" -d '{"
  {"block_start_utc":"2026-06-15T09:00:00Z","pm25_mean":6.3},{"block_start_utc":"2026-06-15T12:00:00Z","pm25_mean":5.5}]}'
 ```
 
-`/predict/batch` takes `{"requests": [...]}` with up to 100 such requests. `/health` and `/model` report the state and the model in use.
+The answer to this request, with model v4, has `"forecast_pm25": 6.135595798492432` for the block from 18:00 to 21:00 UTC.
+
+`/predict/batch` takes `{"requests": [...]}` with up to 100 such requests. `/health` and `/model` report the state and the model in use. Press
+Ctrl+C to stop the service.
 
 ### 5. Retraining experiment
 
-Retrains on 2018-2024 and checks the candidate against the current model on 2026, which neither was trained on. Besides step 1 it needs the v3
-model folder and the 2026 snapshot. The model folder can be made from the committed bundle:
+Retrains on 2018-2024 and checks the candidate against the current model on 2026, which neither was trained on. It needs:
+
+- the data from step 1;
+- Docker running, with the `pm25-service` image from step 4 built. The check times the service in a container, and without it there is no
+  recommendation;
+- the v3 model folder and the 2026 snapshot.
+
+The model folder can be made from the committed bundle:
 
 ```bash
 mkdir -p models/xgboost/v3 && cp bundles/xgboost_v3/model.json bundles/xgboost_v3/config.yaml models/xgboost/v3/
 ```
 
-The snapshot is described in the
-[runbook, M4-1](docs/GCP_RUNBOOK.md). In the commands below, `evaluate` and `decide` write to `trial/`, so the project's records of the real decision are kept:
+The snapshot is in the project's private bucket, so rebuild it from the sources:
+
+```bash
+python src/download_ukair.py --years 2026 --exclude-held-out --out raw_data_m4/snapshot_2026-12-11
+python src/download_epa.py --start 2026-01-01 --end 2026-11-30 --exclude-held-out --out raw_data_m4/snapshot_2026-12-11
+python src/download_eea.py --dataset up-to-date --exclude-held-out --out raw_data_m4/snapshot_2026-12-11
+python src/m4_prepare_2026.py --write-manifest
+```
+
+Then run the experiment. Writing to `trial/` keeps the project's records of the real decision:
 
 ```bash
 python src/m4_prepare_2026.py
 python src/m4_control_run.py
 python src/m4_pipeline.py evaluate --store trial/mlruns --reports trial/reports --bundle-out trial/bundle
+python src/m4_pipeline.py decide promote --reason "<why>" --store trial/mlruns --reports trial/reports --bundle-out trial/bundle
 python src/m4_error_analysis.py --no-tracking
 ```
 
-`evaluate` stops after its recommendation. The decision is a separate command, `python src/m4_pipeline.py decide promote --reason "<why>"`,
-run with the same options (`keep` instead of `promote` keeps the current model). The control run and the error analysis rewrite their own files in `reports/m4/`.
+`evaluate` stops after its recommendation and `decide` records your decision (`keep` instead of `promote` keeps the current model). Together
+these commands take about 6 minutes.
+
+Expected on the project's data: the control run passes, v4's 2026 MAE is 2.833 against 2.842 for v3 (persistence 3.432), and the recommendation
+is to promote.
 
 The control run checks that the retraining code reproduces v3 **exactly**: it refits v3 and compares its 2024 predictions with the saved
 model's (tolerance 0.00001 µg/m³). On a fresh download it may report a difference, because the sources revise their data. The other
-commands do not depend on its result.
+commands do not depend on its result, and the control run and the error analysis rewrite their own files in `reports/`.
 
 ### 6. Deployment and rollback
 
 The deployment step starts the service on the bundle that the MLflow registry marks as champion. The registry is local (`mlruns/m4/`, made by
-step 5), so on a clone without it, name the bundle by its hash (in `bundles/xgboost_v4/bundle.json`):
+step 5), so on a clone without it, name the v4 bundle by its hash:
 
 ```bash
-python src/m4_deploy.py up --bundle-sha256 <bundle_sha256>
+python src/m4_deploy.py up --bundle-sha256 57899fe652a3858b70b0ce69d1d06ec416b84a264d4c681556cb78f0059c4beb
 python src/m4_deploy.py up          # with the registry
 python src/m4_deploy.py rollback    # with the registry: champion -> previous -> champion, timed
 ```
@@ -486,7 +495,8 @@ python loadtest/single_request_baseline.py http://localhost:8000
 
 The load tests run on Compute Engine virtual machines, described step by step in the [runbook](docs/GCP_RUNBOOK.md): a manual session driven by
 Locust, and an unattended one (`loadtest/run_tests.sh`) with repeats, a fixed-rate test with k6, a load balancer and failover.
-`loadtest/summarise.py` turns the raw results into the tables in `reports/m4/`.
+`python loadtest/summarise.py` turns the raw results of the manual session into the tables in `reports/m4/`, and with `--repeats` those of the
+unattended one.
 
 ## Troubleshooting
 
