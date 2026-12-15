@@ -506,6 +506,41 @@ These are examples from the project's records, not a complete list.
 
 Exact versions are in [`requirements.txt`](requirements.txt).
 
+### Further reading
+
+Background reading on the choices made in this project, much of it from the module's reading lists.
+
+| Reading | What it relates to here |
+|---|---|
+| [Rules of Machine Learning](https://developers.google.com/machine-learning/guides/rules-of-ml/) (Google) | training-serving skew and the parity tests |
+| [Machine Learning in Production, ch. 10: Deploying a Model](https://mlip-cmu.github.io/book/10-deploying-a-model.html) | the forecast service |
+| [Server workers](https://fastapi.tiangolo.com/deployment/server-workers/) (FastAPI) | scaling by worker processes |
+| [Course example: a model served on Hugging Face](https://huggingface.co/spaces/Grosy/dh-infra-titanic-demo) | a lab example of serving a model |
+| [Service Level Objectives](https://sre.google/sre-book/service-level-objectives/) (Google SRE) | the p95 latency target |
+| [Load test types](https://grafana.com/docs/k6/latest/testing-guides/test-types/) (Grafana k6) | the design of the load tests |
+| [Little's law on its 50th anniversary](https://projectproduction.org/journal/reprint-littles-law-as-viewed-on-its-50th-anniversary/) | the check applied to the load-test results |
+| [Model inference on GKE](https://docs.cloud.google.com/kubernetes-engine/docs/concepts/machine-learning/inference) | the Kubernetes option that was not built |
+| [Containers on Compute Engine](https://docs.cloud.google.com/compute/docs/containers/deploying-containers) | running the service with Docker on a virtual machine |
+| [Cloud Storage buckets](https://docs.cloud.google.com/storage/docs/buckets) | the storage design |
+| [Why choose Parquet](https://motherduck.com/learn/why-choose-parquet-table-file-format/) (MotherDuck) | the file format of the processed data |
+| [Deep Learning Tuning Playbook](https://developers.google.com/machine-learning/guides/deep-learning-tuning-playbook) (Google) | parameter search |
+| [What is overfitting?](https://aws.amazon.com/what-is/overfitting/) (AWS) | the diagnosis of the starting models |
+| [PyTorch profiler](https://docs.pytorch.org/docs/2.15/profiler.html) | profiling the GRU |
+| [MLOps: continuous delivery and automation pipelines](https://docs.cloud.google.com/architecture/mlops-continuous-delivery-and-automation-pipelines-in-machine-learning) (Google Cloud) | the retraining pipeline and its level of automation |
+| [MLflow Model Registry](https://mlflow.org/docs/latest/ml/model-registry) | champion and previous versions |
+| [Data distribution shifts and monitoring](https://huyenchip.com/2022/02/07/data-distribution-shifts-and-monitoring.html) (Chip Huyen) | the monitoring that a next iteration needs |
+| [Hidden technical debt in machine learning systems](https://proceedings.neurips.cc/paper/2015/file/86df7dcfd896fcaf2674f757a2463eba-Paper.pdf) | why the model is a small part of the system |
+| [The ML Test Score](https://research.google/pubs/pub46555/) | testing and production readiness |
+| [Model Cards for Model Reporting](https://arxiv.org/abs/1810.03993) | the model card |
+| [WHO global air quality guidelines](https://www.who.int/publications/i/item/9789240034228) | why PM2.5 matters for health |
+| [Forecasting: Principles and Practice](https://otexts.com/fpp3/) (Hyndman and Athanasopoulos) | the persistence baseline, time-ordered folds and bootstrap intervals |
+| [Common pitfalls](https://scikit-learn.org/stable/common_pitfalls.html) (scikit-learn) | avoiding data leakage |
+| [XGBoost: A Scalable Tree Boosting System](https://arxiv.org/abs/1603.02754) | the selected model |
+| [Learning phrase representations using RNN encoder-decoder](https://arxiv.org/abs/1406.1078) | the paper that introduced the GRU |
+| [Optuna: A Next-generation Hyperparameter Optimization Framework](https://arxiv.org/abs/1907.10902) | the TPE searches |
+| [Health checks](https://cloud.google.com/load-balancing/docs/health-check-concepts) (Google Cloud) | how the balancer detects a failed machine |
+| [Connection draining](https://cloud.google.com/load-balancing/docs/enabling-connection-draining) (Google Cloud) | the untested step for model swaps |
+
 ## Data sources and licences
 
 The data describe places, not people: each station is a public monitoring code and location.
