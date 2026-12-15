@@ -325,7 +325,8 @@ def handle_high_values(canonical: pd.DataFrame) -> pd.DataFrame:
         own = near[(near.station_id == r.station_id) & (near.timestamp_utc != r.timestamp_utc)]
         sustained = int((own.pm25 > SUSTAINED_LEVEL).sum()) >= SUSTAINED_MIN_HOURS
         others = near[(near.station_id != r.station_id) & ((near.city == r.city) | (near.country == r.country))]
-        threshold = (others.station_id.map(medians) * CORROBORATION_FACTOR).clip(lower=SUSTAINED_LEVEL)
+        # astype(float): with no neighbouring station the mapped column is empty, and newer pandas keeps it as text
+        threshold = (others.station_id.map(medians).astype(float) * CORROBORATION_FACTOR).clip(lower=SUSTAINED_LEVEL)
         corroborated = bool((others.pm25 > threshold).any())
         keep = sustained and corroborated
         if not keep:
