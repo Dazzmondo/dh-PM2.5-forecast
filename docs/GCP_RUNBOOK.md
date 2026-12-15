@@ -875,8 +875,11 @@ gcloud compute instance-groups unmanaged create pm25-group --zone=<ZONE> --proje
 gcloud compute instance-groups unmanaged add-instances pm25-group --instances=pm25-service,pm25-service2 --zone=<ZONE> --project=<PROJECT_ID>
 ```
 
-```bash
-gcloud compute health-checks create http pm25-health --region=<REGION> --port=8000 --request-path=/health --check-interval=5s --timeout=5s --unhealthy-threshold=2 --healthy-threshold=2 --project=<PROJECT_ID>
+Run the health check command in **PowerShell**, not Git Bash: Git Bash rewrites `/health` into a Windows folder path and the command is
+rejected. `gcloud.cmd` is used because PowerShell may block the `gcloud` script form.
+
+```powershell
+gcloud.cmd compute health-checks create http pm25-health --region=<REGION> --port=8000 --request-path=/health --check-interval=5s --timeout=5s --unhealthy-threshold=2 --healthy-threshold=2 --project=<PROJECT_ID>
 ```
 
 ```bash
