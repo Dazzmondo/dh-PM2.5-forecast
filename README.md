@@ -345,7 +345,7 @@ from a laptop with 4 cores (i7-8565U).
 | Data pipeline, analysis, training | the public downloads (step 1) |
 | Retraining experiment | the v3 model folder and the 2026 snapshot (step 5) |
 
-The project's bucket is private; read-only access can be granted to assessors on request. A new download is **not byte-identical** to the data used here, because the sources revise and add values, so
+The project's bucket is private. Its address is in the Moodle submission comment, and read-only access is given to assessors' Google accounts on request (message me on the course Slack). A new download is **not byte-identical** to the data used here, because the sources revise and add values, so
 counts and scores can differ slightly.
 
 ### 1. Data pipeline
