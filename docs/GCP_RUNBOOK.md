@@ -558,7 +558,7 @@ applies to every deletion above.
 | `mlflow-backup/m3/`, `mlflow-backup/m4/` | the MLflow stores of M3, and of M4 just after the promotion decision | none (backup copies) |
 | `mlflow-backup/m4-final/`, `mlflow-backup/m4-release3/` | the M4 store again after the rollback drill, and after the v4 error analysis; `m4-release3/` is the newest | `reports/m4/storage_checks.md` |
 
-Two temporary holds protect `frozen/m3-…/` and `m4/snapshot_2026-12-11/`; they are released before the bucket is deleted at the end of the project, for example
+Two temporary holds protect `frozen/m3-…/` and `m4/snapshot_2026-12-11/`; they must be released before the bucket can be deleted, for example
 `gcloud storage objects update -r "gs://<BUCKET>/frozen/m3-20261019T213934Z/" --no-temporary-hold` and the same for `m4/snapshot_2026-12-11/`.
 
 ---
