@@ -530,6 +530,7 @@ unattended one.
 
 | Document | What it covers |
 |---|---|
+| [Final report](docs/FinalReport20119105.pdf) | the whole project in one report, as submitted for assessment |
 | [M1](docs/M1.md) | storage, versioning, preprocessing and data splits |
 | [M2](docs/M2.md) | data understanding, exploratory analysis and the pipeline |
 | [M3](docs/M3.md) | model selection, tuning, experiment tracking and compute |
