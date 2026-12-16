@@ -7,6 +7,10 @@ This document records every hyperparameter value, range and change used in Miles
 The values and ranges were developed in consultation with an AI assistant. The results are in `docs/M3.md` (sections 3 and 5); the
 advantages and drawbacks of the final values are discussed in section 3.8 of that report.
 
+Every search trial, with the values it tried and its score in each validation fold, is in `reports/m3/hpo_trials.csv` (820 trials: 780 XGBoost and
+40 GRU; written by `src/export_runs.py` from the MLflow runs). The GRU search also has its own tables in `reports/m3/gru_search/`, and the Ridge
+sweep is in `reports/m3/ridge_sweep/`.
+
 ## 1. Terms
 
 | Term | Meaning | Examples in this project |

@@ -516,8 +516,15 @@ unattended one.
 
 | File | What it holds | Written by |
 |---|---|---|
-| `reports/m3/run_summary.csv` | one row per experiment run: settings, scores, lineage | `src/export_runs.py` |
-| `reports/m3/hpo_trials.csv` | every parameter-search trial: values tried and score | `src/export_runs.py` |
+| `reports/m3/run_summary.csv` | one row per experiment run, search trials excluded (134 rows): settings, scores, and the lineage that ties each run to its code, data and machine | `src/export_runs.py` |
+| `reports/m3/hpo_trials.csv` | **every hyperparameter-search trial** (820 rows: 780 XGBoost, 40 GRU): the sampler and seed, each value tried, and the score in each of the three validation folds. This is the record behind the tuning decisions | `src/export_runs.py` |
+| `reports/m3/gru_search/` | the GRU search's trials and the importance of each hyperparameter | `src/tune_gru.py` |
+| `reports/m3/ridge_sweep/` | validation error across the Ridge regularisation strengths | `src/tune_ridge.py` |
+| `reports/m3/window_length/` | validation error with rolling statistics over 8, 16 and 24 blocks | `src/check_window_length.py` |
+| `reports/m3/error_analysis/` | errors by station, city, country, year, month, weekday, local hour and concentration band, for each model | `src/error_analysis.py` |
+| `reports/m3/m3_benchmark/` | training and prediction times on the laptop, the CPU VM and the GPU VM | `src/benchmark.py` |
+| `reports/m3/profiling/` | where the training time goes: operators, batch size and data transfer | `src/profile_xgboost.py`, `src/profile_gru.py` |
+| `reports/m3/figures_data/` | the numbers behind each Milestone 3 figure | `src/plot_results.py` |
 | `reports/final/` | final 2025 and held-out scores by station, for each model | `src/final_evaluation.py` |
 | `reports/eda/`, `reports/figures/` | exploratory tables and figures | `src/eda_*.py` |
 | `reports/m4/promotion_check.json`, `decision.json` | the promotion check of v4 and the recorded decision | `src/m4_pipeline.py` |
